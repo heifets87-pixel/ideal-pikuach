@@ -206,6 +206,22 @@ function compressFindings(list){
   }));
 }
 
+// ── Cloud sync: photos stay on the device ─────────────────
+const CLOUD_MAX_BYTES = 1000000; // Firestore document limit is 1 MiB; keep a margin
+function photoCountOf(f){return (f.photos&&f.photos.length)||f.photoCount||0;}
+function findingsForCloud(list){
+  return (list||[]).map(function(f){return Object.assign({},f,{photos:[],photoCount:photoCountOf(f)});});
+}
+// Cloud findings replace local ones, but photos saved on this device are kept.
+function mergeCloudFindings(cloud,local){
+  var byId={};(local||[]).forEach(function(f){byId[f.id]=f;});
+  return (cloud||[]).map(function(cf){
+    var lf=byId[cf.id];
+    var photos=(lf&&lf.photos&&lf.photos.length)?lf.photos:(cf.photos||[]);
+    return Object.assign({},cf,{photos:photos,photoCount:Math.max(photos.length,cf.photoCount||0)});
+  });
+}
+
 const lsGet = (k,def) => {
   try{
     const parsed=Store.cache[k];
@@ -252,6 +268,7 @@ function buildReport(tour,findings,sigs){
       +(f.unitLoc?'<span style="background:#ede9fe;color:#7c3aed;border-radius:10px;padding:1px 7px;font-size:10px;margin-left:4px">'+f.unitLoc+'</span>':"")
       +'<span style="background:#e8f1fb;color:#1565c0;border-radius:10px;padding:1px 7px;font-size:10px;margin-left:4px">'+f.status+'</span><br/>'
       +'<span style="color:#4a7aaa;font-size:11px">'+(f.responsible?"👤 "+f.responsible+" ":"")+(f.deadline?"📅 "+f.deadline:"")+'</span>'
+      +(!photos&&f.photoCount>0?'<div style="color:#6b7280;font-size:11px;margin-top:4px">📷 '+f.photoCount+' תמונות שמורות במכשיר אחר</div>':"")
       +photos+'</div>';
   }).join("");
   var stats=SEV.map(function(s){var c=tf.filter(function(f){return f.severity===s;}).length;return c?'<div style="background:#e8f1fb;border-radius:8px;padding:8px 14px;text-align:center;border:1px solid #bcd4f0"><div style="font-size:19px;font-weight:900;color:'+SEVC[s]+'">'+c+'</div><div>'+s+'</div></div>':"";}).join("");
@@ -412,7 +429,8 @@ function FindingCard(props){
     f.floor&&e("span",{style:{background:"#e8f1fb",color:"#4a7aaa",borderRadius:"20px",padding:"2px 9px",fontSize:"12px"}},"קומה "+f.floor),
     f.unitLoc&&e("span",{style:{background:"#ede9fe",color:"#7c3aed",borderRadius:"20px",padding:"2px 9px",fontSize:"12px"}},f.unitLoc),
     props.showTour&&f.tourName&&e("span",{style:{background:"#e0f2fe",color:"#0369a1",borderRadius:"20px",padding:"2px 9px",fontSize:"12px"}},f.tourName),
-    late&&e("span",{style:{background:"#fef2f2",color:"#ef4444",borderRadius:"20px",padding:"2px 9px",fontSize:"12px"}},"⏰ באיחור")
+    late&&e("span",{style:{background:"#fef2f2",color:"#ef4444",borderRadius:"20px",padding:"2px 9px",fontSize:"12px"}},"⏰ באיחור"),
+    !(f.photos&&f.photos.length)&&f.photoCount>0&&e("span",{style:{background:"#f3f4f6",color:"#6b7280",borderRadius:"20px",padding:"2px 9px",fontSize:"12px"}},"📷 "+f.photoCount+" במכשיר אחר")
   );
 
   return e("div",null,
@@ -724,16 +742,25 @@ function App(){
     if(safeTours.length===0 && toursRef.current.length>0){
       safeTours=toursRef.current;
     }
-    setSyncSt("syncing");
     var data={
       tours:safeTours,
-      findings:safeFindings,
+      // Photos stay on this device only: the cloud gets the findings without photos,
+      // plus a photo count so other devices can show that photos exist.
+      findings:findingsForCloud(safeFindings),
       sigs:safeSigs,
       templates:safeTemplates,
       extraAreas:safeAreas,
       extraUnits:safeUnits,
       updatedAt:new Date().toISOString()
     };
+    // Firestore allows at most 1 MiB per document; refuse clearly instead of failing obscurely.
+    var bytes=new Blob([JSON.stringify(data)]).size;
+    if(bytes>CLOUD_MAX_BYTES){
+      setSyncSt("error_too_large");
+      alert("⚠️ לא נשלח לענן: הנתונים גדולים מדי ("+Math.round(bytes/1024)+" KB מתוך כ-"+Math.round(CLOUD_MAX_BYTES/1024)+" KB).\nהתמונות לא נשלחות לענן, אז המקום נתפס כנראה על ידי חתימות או סיורים ישנים. מחק סיורים ישנים שכבר הודפסו ונסה שוב.");
+      return;
+    }
+    setSyncSt("syncing");
     db.collection("users").doc("shared").set(data)
       .then(function(){setSyncSt("synced");setTimeout(function(){setSyncSt("idle");},2000);})
       .catch(function(err){
@@ -754,7 +781,7 @@ function App(){
           if(!ok){setSyncSt("idle");return;}
         }
         if(d.tours){setTours(d.tours);toursRef.current=d.tours;lsSet("ideal_tours",d.tours);}
-        if(d.findings){setFindings(d.findings);findingsRef.current=d.findings;lsSet("ideal_findings",d.findings);}
+        if(d.findings){var mf=mergeCloudFindings(d.findings,lsGet("ideal_findings",[]));setFindings(mf);findingsRef.current=mf;lsSet("ideal_findings",mf);}
         if(d.sigs){setSigsRaw(d.sigs);sigsRef.current=d.sigs;lsSet("ideal_sigs",d.sigs);}
         if(d.templates){setTemplates(d.templates);templatesRef.current=d.templates;lsSet("ideal_templates",d.templates);}
         if(d.extraAreas){setExtraAreas(d.extraAreas);extraAreasRef.current=d.extraAreas;lsSet("ideal_areas",d.extraAreas);}
@@ -871,7 +898,7 @@ function App(){
         e("div",{style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"11px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px"}},
           e("div",{style:{flex:1}},
             e("div",{style:{fontWeight:"700",fontSize:"13px"}},"☁️ סנכרון ענן"),
-            e("div",{style:{fontSize:"11px",color:"#7fafd6"}},syncSt==="syncing"?"🔄 מסנכרן...":syncSt==="synced"?"✓ סונכרן":syncSt.indexOf("error")===0?"⚠️ שגיאה: "+syncSt.replace("error_",""):"שמור בכפתור ⬆️ | קבל ⬇️ ממכשיר אחר")
+            e("div",{style:{fontSize:"11px",color:"#7fafd6"}},syncSt==="syncing"?"🔄 מסנכרן...":syncSt==="synced"?"✓ סונכרן":syncSt==="error_too_large"?"⚠️ לא נשלח: גדול מדי לענן":syncSt.indexOf("error")===0?"⚠️ שגיאה: "+syncSt.replace("error_",""):"שמור בכפתור ⬆️ | קבל ⬇️ ממכשיר אחר • תמונות נשמרות רק במכשיר")
           ),
           e("button",{onClick:function(){
             // Firebase connection test
