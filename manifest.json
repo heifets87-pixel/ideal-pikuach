@@ -1,25 +1,21 @@
 {
+  "id": "./",
   "name": "IDEAL פיקוח",
-  "short_name": "פיקוח",
-  "start_url": "/ideal-pikuach/",
-  "scope": "/ideal-pikuach/",
+  "short_name": "IDEAL פיקוח",
+  "description": "סיורי פיקוח, ממצאים, חתימות ודוחות באתר",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#e8f3fc",
   "theme_color": "#1565c0",
-  "orientation": "portrait",
   "lang": "he",
+  "dir": "rtl",
+  "categories": ["business", "productivity"],
   "icons": [
-    {
-      "src": "https://via.placeholder.com/192x192/1565c0/ffffff?text=%D7%A4",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "https://via.placeholder.com/512x512/1565c0/ffffff?text=%D7%A4",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
-    }
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
