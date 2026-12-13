@@ -3,7 +3,7 @@
 //  - the app page (index.html): network first, cached copy if offline / slow (4s)
 //  - libraries (React, Firebase), fonts and icons: cache first
 //  - Firestore and other API traffic: never cached, always network
-const CACHE = "ideal-v3";
+const CACHE = "ideal-v4";
 const SHELL = ["./", "./index.html", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-192.png",
   "./icons/maskable-512.png", "./icons/apple-touch-icon.png"];
