@@ -3,7 +3,7 @@
 //  - the app page (index.html): network first, cached copy if offline / slow (4s)
 //  - libraries (React, Firebase), fonts and icons: cache first
 //  - Firestore and other API traffic: never cached, always network
-const CACHE = "ideal-v4";
+const CACHE = "ideal-v5";
 const SHELL = ["./", "./index.html", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-192.png",
   "./icons/maskable-512.png", "./icons/apple-touch-icon.png"];
@@ -30,7 +30,9 @@ self.addEventListener("activate", e => {
 
 function networkFirst(req) {
   return caches.open(CACHE).then(cache => {
-    const net = fetch(req).then(res => {
+    // cache: "no-cache" = always ask the server (cheap 304 if unchanged). Without it the
+    // browser's HTTP cache (GitHub Pages: max-age=600) served the old version for 10 minutes.
+    const net = fetch(req.url, { cache: "no-cache", credentials: "same-origin" }).then(res => {
       if (res && res.ok) cache.put(req.mode === "navigate" ? "./index.html" : req, res.clone());
       return res;
     });
@@ -55,6 +57,7 @@ self.addEventListener("fetch", e => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
+    if (url.searchParams.has("version-check")) return; // update check: straight to the server, never cached
     if (req.mode === "navigate" || url.pathname.endsWith("/index.html") || url.pathname.endsWith("/manifest.json")) {
       e.respondWith(networkFirst(req));
     } else if (url.pathname.includes("/icons/")) {

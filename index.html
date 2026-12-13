@@ -7,6 +7,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
+<!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
+<meta name="app-version" content="2026.12.13-1"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -17,7 +19,7 @@
 window.__installPrompt=null;
 window.addEventListener("beforeinstallprompt",function(ev){ev.preventDefault();window.__installPrompt=ev;window.dispatchEvent(new Event("ideal-installable"));});
 window.addEventListener("appinstalled",function(){window.__installPrompt=null;window.dispatchEvent(new Event("ideal-installable"));});
-if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(err){console.warn("[IDEAL] SW registration failed",err);});});}
+if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").then(function(reg){window.__swReg=reg;}).catch(function(err){console.warn("[IDEAL] SW registration failed",err);});});}
 </script>
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;700;900&display=swap" rel="stylesheet"/>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
@@ -220,6 +222,22 @@ function mergeCloudFindings(cloud,local){
     var photos=(lf&&lf.photos&&lf.photos.length)?lf.photos:(cf.photos||[]);
     return Object.assign({},cf,{photos:photos,photoCount:Math.max(photos.length,cf.photoCount||0)});
   });
+}
+
+// ── App updates ───────────────────────────────────────────
+// The installed app picks up a new version by itself on the next open with reception
+// (sw.js: network first, no HTTP cache). While it is open, it checks the server's
+// <meta name="app-version"> when it comes back to the foreground and every 30 minutes,
+// and shows "יש גרסה חדשה" if it differs.
+function appVersionOf(html){var m=/name=["']app-version["']\s+content=["']([^"']*)["']/.exec(html||"");return m?m[1]:"";}
+const APP_VERSION=(document.querySelector('meta[name="app-version"]')||{}).content||"";
+function checkForUpdate(){
+  if(!navigator.onLine||!APP_VERSION)return Promise.resolve(false);
+  if(window.__swReg)window.__swReg.update().catch(function(){});
+  return fetch("index.html?version-check="+Date.now(),{cache:"no-store"})
+    .then(function(r){return r.ok?r.text():"";})
+    .then(function(t){var v=appVersionOf(t);return !!v&&v!==APP_VERSION;})
+    .catch(function(){return false;});
 }
 
 const lsGet = (k,def) => {
@@ -687,6 +705,22 @@ function App(){
   var [repAddId,setRepAddId]=useState(null);
   var [repF,setRepF]=useState(emptyF());
   var [canInstall,setCanInstall]=useState(!!window.__installPrompt);
+  var [updateReady,setUpdateReady]=useState(false);
+  var [justUpdated,setJustUpdated]=useState(false);
+  useEffect(function(){
+    // "Updated" confirmation once after a new version starts for the first time
+    try{
+      var seen=localStorage.getItem("ideal_app_version");
+      if(seen&&seen!==APP_VERSION){setJustUpdated(true);setTimeout(function(){setJustUpdated(false);},5000);}
+      localStorage.setItem("ideal_app_version",APP_VERSION);
+    }catch(e){}
+    function check(){checkForUpdate().then(function(n){if(n)setUpdateReady(true);});}
+    function onVis(){if(document.visibilityState==="visible")check();}
+    var t1=setTimeout(check,5000), t2=setInterval(check,30*60*1000);
+    document.addEventListener("visibilitychange",onVis);
+    window.addEventListener("online",check);
+    return function(){clearTimeout(t1);clearInterval(t2);document.removeEventListener("visibilitychange",onVis);window.removeEventListener("online",check);};
+  },[]);
   useEffect(function(){
     function upd(){setCanInstall(!!window.__installPrompt);}
     window.addEventListener("ideal-installable",upd);
@@ -894,6 +928,15 @@ function App(){
 
     // Content
     e("div",{style:{maxWidth:"720px",margin:"0 auto",padding:"13px 12px 100px"}},
+      updateReady&&e("div",{style:{background:"#1565c0",color:"#fff",borderRadius:"12px",padding:"11px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px",boxShadow:"0 2px 10px rgba(21,101,192,.25)"}},
+        e("div",{style:{fontSize:"22px"}},"✨"),
+        e("div",{style:{flex:1}},
+          e("div",{style:{fontWeight:"700",fontSize:"14px"}},"יש גרסה חדשה"),
+          e("div",{style:{fontSize:"11px",opacity:.85}},(showForm||repAddId)?"שמור קודם את הממצא הפתוח":"הנתונים שלך נשמרים, העדכון לוקח שנייה")
+        ),
+        e("button",{onClick:function(){window.location.reload();},style:{background:"#fff",color:"#1565c0",border:"none",borderRadius:"8px",padding:"9px 14px",fontWeight:"700",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"עדכן עכשיו")
+      ),
+      justUpdated&&e("div",{style:{background:"#d1fae5",border:"1px solid #6ee7b7",color:"#047857",borderRadius:"12px",padding:"10px 13px",marginBottom:"13px",fontSize:"13px",fontWeight:"700"}},"✓ האפליקציה עודכנה לגרסה החדשה"),
 
       // DASHBOARD
       view==="dashboard"&&e("div",null,
