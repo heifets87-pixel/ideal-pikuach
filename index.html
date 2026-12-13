@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.13-2"/>
+<meta name="app-version" content="2026.12.13-3"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -314,18 +314,119 @@ function printReport(tour,findings,sigs){
   if(w){w.document.write(buildReport(tour,findings,sigs));w.document.close();setTimeout(function(){w.print();},800);}
 }
 
+// ── Share report as a PDF file ────────────────────────────
+// Builds a real A4 PDF on the phone (html2canvas renders the report as it looks on
+// screen – Hebrew/RTL and photos included – and jsPDF assembles the pages), then
+// offers the Android/iOS share sheet (WhatsApp, Gmail, Drive...) or a download.
+// The libraries are stored with the app (libs/) so this works without reception.
+var PDF_PAGE_W=794;                       // report width in CSS px (A4 @ 96 dpi)
+var PDF_MARGIN_MM=10, PDF_W_MM=210, PDF_H_MM=297;
+function loadScriptOnce(src){
+  window.__scripts=window.__scripts||{};
+  if(!window.__scripts[src])window.__scripts[src]=new Promise(function(res,rej){
+    var s=document.createElement("script");s.src=src;s.onload=res;
+    s.onerror=function(){delete window.__scripts[src];rej(new Error("load failed: "+src));};
+    document.head.appendChild(s);
+  });
+  return window.__scripts[src];
+}
+function pdfFileName(tour){
+  var clean=function(x){return String(x||"").replace(/[\\/:*?"<>|\n\r]+/g," ").trim();};
+  var parts=["דוח סיור",clean(tour.project),clean(tour.name),clean(tour.date).replace(/\./g,"-")].filter(Boolean);
+  return parts.join(" - ").slice(0,120)+".pdf";
+}
+// Split the report into pages at block boundaries (header, each finding, signatures),
+// so a finding is not cut between pages unless it is taller than a page.
+function pdfPageBreaks(container,pageH){
+  var top0=container.getBoundingClientRect().top, total=container.scrollHeight;
+  var blocks=Array.prototype.map.call(container.children,function(el){var r=el.getBoundingClientRect();return {t:r.top-top0,b:r.bottom-top0};});
+  var pages=[],start=0;
+  blocks.forEach(function(bl){
+    if(bl.b-start>pageH&&bl.t>start){pages.push([start,bl.t]);start=bl.t;}
+    while(bl.b-start>pageH){pages.push([start,start+pageH]);start+=pageH;}
+  });
+  if(total>start+1)pages.push([start,total]);
+  return pages;
+}
+function pdfOverlay(){
+  var o=document.createElement("div");
+  o.style.cssText="position:fixed;inset:0;background:rgba(15,40,80,.55);z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px;direction:rtl;font-family:Heebo,Arial,sans-serif";
+  o.innerHTML='<div style="background:#fff;border-radius:16px;padding:22px;max-width:340px;width:100%;text-align:center;color:#1e3a5f"><div class="pdf-ic" style="font-size:36px;margin-bottom:8px">⏳</div><div class="pdf-t" style="font-weight:700;font-size:16px;margin-bottom:4px">מכין PDF...</div><div class="pdf-s" style="font-size:12px;color:#4a7aaa;margin-bottom:14px"></div><div class="pdf-b" style="display:flex;flex-direction:column;gap:8px"></div></div>';
+  document.body.appendChild(o);
+  return {
+    el:o,
+    status:function(ic,t,sub){o.querySelector(".pdf-ic").textContent=ic;o.querySelector(".pdf-t").textContent=t;o.querySelector(".pdf-s").textContent=sub||"";},
+    buttons:function(list){var box=o.querySelector(".pdf-b");box.innerHTML="";list.forEach(function(b){var x=document.createElement("button");x.textContent=b.l;x.style.cssText="border-radius:10px;padding:12px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit;"+(b.primary?"background:#1565c0;color:#fff;border:none":"background:#e8f1fb;color:#1565c0;border:1px solid #bcd4f0");x.onclick=b.f;box.appendChild(x);});},
+    close:function(){o.remove();}
+  };
+}
+function buildReportPdf(tour,findings,sigs,onProgress){
+  return Promise.all([loadScriptOnce("libs/html2canvas.min.js"),loadScriptOnce("libs/jspdf.umd.min.js")]).then(function(){
+    var doc=new DOMParser().parseFromString(buildReport(tour,findings,sigs),"text/html");
+    // Rendered at A4 width behind the app (z-index -1, covered by the overlay). It must not sit
+    // inside a clipped/zero-size box: html2canvas draws only what is visible within its parents.
+    var holder=document.createElement("div");
+    holder.style.cssText="position:absolute;left:0;top:0;z-index:-1;pointer-events:none";
+    var c=document.createElement("div");
+    c.style.cssText="width:"+PDF_PAGE_W+"px;box-sizing:border-box;padding:4px 2px;background:#fff;color:#1e3a5f;font-family:Arial,sans-serif;direction:rtl;font-size:13px;line-height:1.35";
+    Array.prototype.slice.call(doc.body.childNodes).forEach(function(n){c.appendChild(document.importNode(n,true));});
+    Array.prototype.forEach.call(c.querySelectorAll("*"),function(el){el.style.boxSizing="border-box";});
+    holder.appendChild(c);document.body.appendChild(holder);
+    var imgs=Array.prototype.slice.call(c.querySelectorAll("img"));
+    return Promise.all(imgs.map(function(i){return i.decode?i.decode().catch(function(){}):null;})).then(function(){
+      var usableW=PDF_W_MM-2*PDF_MARGIN_MM, usableH=PDF_H_MM-2*PDF_MARGIN_MM;
+      var pageH=Math.floor(PDF_PAGE_W*usableH/usableW);
+      var pages=pdfPageBreaks(c,pageH);
+      console.log("[IDEAL] PDF: height",c.scrollHeight,"px,",pages.length,"pages");
+      var pdf=new window.jspdf.jsPDF({unit:"mm",format:"a4",orientation:"portrait",compress:true});
+      var r=c.getBoundingClientRect(), x0=r.left+window.scrollX, y0=r.top+window.scrollY;
+      var chain=Promise.resolve();
+      pages.forEach(function(pg,i){
+        chain=chain.then(function(){
+          onProgress&&onProgress(i+1,pages.length);
+          return window.html2canvas(c,{scale:2,backgroundColor:"#ffffff",x:x0,y:y0+pg[0],width:PDF_PAGE_W,height:pg[1]-pg[0],windowWidth:PDF_PAGE_W,logging:false,useCORS:true});
+        }).then(function(canvas){
+          if(i>0)pdf.addPage();
+          var hMm=(pg[1]-pg[0])*usableW/PDF_PAGE_W;
+          pdf.addImage(canvas.toDataURL("image/jpeg",0.85),"JPEG",PDF_MARGIN_MM,PDF_MARGIN_MM,usableW,hMm,undefined,"FAST");
+          pdf.setFontSize(8);pdf.setTextColor(150);
+          pdf.text((i+1)+" / "+pages.length,PDF_W_MM/2,PDF_H_MM-4,{align:"center"});
+        });
+      });
+      return chain.then(function(){
+        holder.remove();
+        return new File([pdf.output("blob")],pdfFileName(tour),{type:"application/pdf"});
+      },function(err){holder.remove();throw err;});
+    });
+  });
+}
+function downloadFile(file){
+  var u=URL.createObjectURL(file),a=document.createElement("a");
+  a.href=u;a.download=file.name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(function(){URL.revokeObjectURL(u);},60000);
+}
 function shareReport(tour,findings,sigs){
-  var html=buildReport(tour,findings,sigs);
-  var w=window.open("","_blank");
-  if(!w){alert("אפשר גישה לחלונות קופצים");return;}
-  w.document.write(html);w.document.close();
-  setTimeout(function(){
-    var b=w.document.createElement("div");
-    b.style.cssText="position:fixed;top:0;left:0;right:0;background:#1565c0;color:#fff;padding:11px 15px;font-family:Arial;font-size:14px;direction:rtl;z-index:9999;display:flex;justify-content:space-between;align-items:center;gap:10px";
-    b.innerHTML='<span>📄 לשמירה כ-PDF: לחץ הדפס ← "שמור כ-PDF"</span><button onclick="window.print()" style="background:#fff;color:#1565c0;border:none;padding:7px 14px;border-radius:8px;font-weight:700;cursor:pointer;font-size:13px">🖨️ שמור PDF</button>';
-    w.document.body.insertBefore(b,w.document.body.firstChild);
-    w.document.body.style.paddingTop="55px";
-  },600);
+  var ov=pdfOverlay();
+  buildReportPdf(tour,findings,sigs,function(i,n){ov.status("⏳","מכין PDF...","עמוד "+i+" מתוך "+n);}).then(function(file){
+    var kb=Math.max(1,Math.round(file.size/1024));
+    var canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));
+    ov.status("📄","הדוח מוכן",file.name+" • "+(kb>1024?(kb/1024).toFixed(1)+" MB":kb+" KB"));
+    var btns=[];
+    // Sharing needs a fresh tap: building the PDF takes longer than the browser's tap window.
+    if(canShare)btns.push({l:"📤 שלח (וואטסאפ, מייל...)",primary:true,f:function(){
+      navigator.share({files:[file],title:file.name.replace(/\.pdf$/,"")}).then(function(){ov.close();}).catch(function(err){
+        if(err&&err.name==="AbortError")return;   // user closed the share sheet
+        console.warn("[IDEAL] share failed",err);downloadFile(file);ov.status("⬇️","הקובץ ירד לטלפון","שיתוף לא זמין – הקובץ נשמר בהורדות");
+      });
+    }});
+    btns.push({l:"⬇️ שמור בטלפון",primary:!canShare,f:function(){downloadFile(file);ov.status("⬇️","הקובץ נשמר","בתיקיית ההורדות: "+file.name);}});
+    btns.push({l:"סגור",f:function(){ov.close();}});
+    ov.buttons(btns);
+  }).catch(function(err){
+    console.error("[IDEAL] PDF failed",err);
+    ov.status("⚠️","לא הצלחתי ליצור PDF",String(err&&err.message||err).slice(0,120));
+    ov.buttons([{l:"🖨️ הדפס / שמור PDF דרך הדפדפן",primary:true,f:function(){ov.close();printReport(tour,findings,sigs);}},{l:"סגור",f:function(){ov.close();}}]);
+  });
 }
 
 // ── Confirm Dialog ─────────────────────────────────────────
@@ -1107,7 +1208,7 @@ function App(){
                 :renderForm(tour.id,repF,setRepF,function(){addFinding(tour.id,repF,function(){setRepF(emptyF());setRepAddId(null);});},function(){setRepAddId(null);}),
               e("div",{style:{display:"flex",gap:"8px",marginTop:"8px"}},
                 e("button",{onClick:function(){printReport(tour,findings,sigs);},style:{...BP,flex:2,fontSize:"14px",padding:"13px"}},"🖨️ הדפס / PDF"),
-                e("button",{onClick:function(){shareReport(tour,findings,sigs);},style:{...BS,flex:1,fontSize:"14px",padding:"13px"}},"📤 שתף"),
+                e("button",{onClick:function(){shareReport(tour,findings,sigs);},style:{...BS,flex:1,fontSize:"14px",padding:"13px"}},"📤 שתף PDF"),
                 e("button",{onClick:function(){setDelTourC(tour);},style:{...BD,padding:"13px",fontSize:"14px"}},"🗑")
               )
             )
