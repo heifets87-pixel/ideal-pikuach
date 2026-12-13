@@ -3,10 +3,11 @@
 //  - the app page (index.html): network first, cached copy if offline / slow (4s)
 //  - libraries (React, Firebase), fonts and icons: cache first
 //  - Firestore and other API traffic: never cached, always network
-const CACHE = "ideal-v5";
+const CACHE = "ideal-v6";
 const SHELL = ["./", "./index.html", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-192.png",
-  "./icons/maskable-512.png", "./icons/apple-touch-icon.png"];
+  "./icons/maskable-512.png", "./icons/apple-touch-icon.png",
+  "./libs/jspdf.umd.min.js", "./libs/html2canvas.min.js"];
 const LIBS = [
   "https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js",
@@ -60,7 +61,7 @@ self.addEventListener("fetch", e => {
     if (url.searchParams.has("version-check")) return; // update check: straight to the server, never cached
     if (req.mode === "navigate" || url.pathname.endsWith("/index.html") || url.pathname.endsWith("/manifest.json")) {
       e.respondWith(networkFirst(req));
-    } else if (url.pathname.includes("/icons/")) {
+    } else if (url.pathname.includes("/icons/") || url.pathname.includes("/libs/")) {
       e.respondWith(cacheFirst(req));
     }
     return;
