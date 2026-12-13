@@ -368,7 +368,7 @@ function SigSection(props){
         );
       })
     ),
-    active&&e(SigPad,{label:types.find(function(t){return t.k===active;})||{l:""},
+    active&&e(SigPad,{label:(types.find(function(t){return t.k===active;})||{l:""}).l,
       existing:props.sigs[props.tourId+"_"+active],
       onSave:function(s){props.setSigs(function(p){var n=Object.assign({},p);n[props.tourId+"_"+active]=s;return n;});setActive(null);},
       onCancel:function(){setActive(null);}
@@ -413,6 +413,11 @@ function FindingCard(props){
   var [ed,setEd]=useState(null);
   var pr=useRef();
   var col=SEVC[f.severity]||"#9ca3af";
+  // Lists for the edit form: built-in + custom values, plus the value the finding already has
+  // (e.g. a custom area added on another device), so the select never shows a wrong value.
+  function withValue(list,v){return v&&list.indexOf(v)===-1?list.concat([v]):list;}
+  var editAreas=withValue(AREAS.concat((props.extraAreas||[]).filter(function(a){return AREAS.indexOf(a)===-1;})),ed&&ed.area);
+  var editUnits=withValue(ULOCS.concat((props.extraUnits||[]).filter(function(u){return ULOCS.indexOf(u)===-1;})),ed&&ed.unitLoc);
   var late=overdue(f.deadline)&&f.status!=="סגור";
 
   function startEdit(){setEd(Object.assign({},f));setEdit(true);setOpen(true);}
@@ -467,9 +472,9 @@ function FindingCard(props){
         e("textarea",{value:ed.description,onChange:function(ev){setEd(function(d){return Object.assign({},d,{description:ev.target.value});});},rows:3,style:{...IS,resize:"vertical",marginBottom:"8px"}}),
         e("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"8px",marginBottom:"8px"}},
           e("div",null,e("span",{style:LS},"חומרה"),e("select",{value:ed.severity,onChange:function(ev){setEd(function(d){return Object.assign({},d,{severity:ev.target.value});});},style:IS},SEV.map(function(s){return e("option",{key:s},s);}))),
-          e("div",null,e("span",{style:LS},"אזור"),e("select",{value:ed.area,onChange:function(ev){setEd(function(d){return Object.assign({},d,{area:ev.target.value});});},style:IS},AREAS.map(function(a){return e("option",{key:a},a);}))),
+          e("div",null,e("span",{style:LS},"אזור"),e("select",{value:ed.area,onChange:function(ev){setEd(function(d){return Object.assign({},d,{area:ev.target.value});});},style:IS},editAreas.map(function(a){return e("option",{key:a},a);}))),
           e("div",null,e("span",{style:LS},"קומה"),e("select",{value:ed.floor||"",onChange:function(ev){setEd(function(d){return Object.assign({},d,{floor:ev.target.value});});},style:IS},[e("option",{key:"",value:""},"—")].concat(FLOORS.map(function(fl){return e("option",{key:fl,value:fl},fl==="קרקע"?"קרקע":fl==="מרתף"?"מרתף":"קומה "+fl);})))),
-          e("div",null,e("span",{style:LS},"מיקום בדירה"),e("select",{value:ed.unitLoc||"",onChange:function(ev){setEd(function(d){return Object.assign({},d,{unitLoc:ev.target.value});});},style:IS},[e("option",{key:"",value:""},"—")].concat(ULOCS.map(function(l){return e("option",{key:l},l);})))),
+          e("div",null,e("span",{style:LS},"מיקום בדירה"),e("select",{value:ed.unitLoc||"",onChange:function(ev){setEd(function(d){return Object.assign({},d,{unitLoc:ev.target.value});});},style:IS},[e("option",{key:"",value:""},"—")].concat(editUnits.map(function(l){return e("option",{key:l},l);})))),
           e("div",null,e("span",{style:LS},"אחראי"),e("input",{value:ed.responsible||"",onChange:function(ev){setEd(function(d){return Object.assign({},d,{responsible:ev.target.value});});},style:IS})),
           e("div",null,e("span",{style:LS},"תאריך יעד"),e("input",{type:"date",value:ed.deadline||"",onChange:function(ev){setEd(function(d){return Object.assign({},d,{deadline:ev.target.value});});},style:IS})),
           e("div",{style:{gridColumn:"span 2"}},e("span",{style:LS},"סטטוס"),e("select",{value:ed.status,onChange:function(ev){setEd(function(d){return Object.assign({},d,{status:ev.target.value});});},style:IS},STATS.map(function(s){return e("option",{key:s},s);})))
@@ -952,7 +957,7 @@ function App(){
         ),
         // Recent findings
         e("div",{style:{fontSize:"14px",fontWeight:"700",marginBottom:"9px"}},"ממצאים אחרונים"),
-        findings.slice(-3).reverse().map(function(f){return e(FindingCard,{key:f.id,f:f,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
+        findings.slice(-3).reverse().map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
         findings.length===0&&e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"28px 0",fontSize:"14px"}},"אין ממצאים עדיין.",e("br"),"התחל סיור חדש."),
         // New tour form
         e("div",{style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"13px",padding:"15px",marginTop:"15px",boxShadow:"0 2px 8px rgba(21,101,192,.04)"}},
@@ -990,7 +995,7 @@ function App(){
                 e(SigSection,{tourId:activeTour.id,sigs:sigs,setSigs:setSigs}),
                 e("button",{onClick:endTour,style:{...BS,marginTop:"11px",width:"100%",fontSize:"14px"}},"✓ סיים סיור")
               ),
-              findings.filter(function(f){return f.tourId===activeTour.id;}).map(function(f){return e(FindingCard,{key:f.id,f:f,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
+              findings.filter(function(f){return f.tourId===activeTour.id;}).map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
               !showForm
                 ?e("div",{style:{display:"flex",gap:"9px",marginTop:"9px"}},
                     e("button",{onClick:function(){setShowForm(true);},style:{...BP,flex:2,padding:"14px",fontSize:"15px"}},"+ הוסף ממצא"),
@@ -1014,7 +1019,7 @@ function App(){
             ["הכל"].concat(SEV).map(function(s){return e("button",{key:s,onClick:function(){setFilterSev(s);},style:{background:filterSev===s?"#1565c0":"#fff",color:filterSev===s?"#fff":"#4a7aaa",border:"1px solid "+(filterSev===s?"#1565c0":"#bcd4f0"),borderRadius:"8px",padding:"6px 13px",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},s);})
           )
         ),
-        filtered.length===0?e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"38px 0"}},"לא נמצאו ממצאים"):filtered.map(function(f){return e(FindingCard,{key:f.id,f:f,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding,showTour:true});})
+        filtered.length===0?e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"38px 0"}},"לא נמצאו ממצאים"):filtered.map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding,showTour:true});})
       ),
 
       // REPORTS
@@ -1048,7 +1053,7 @@ function App(){
               e("div",{style:{display:"flex",gap:"11px",marginBottom:"11px",flexWrap:"wrap"}},
                 ["inspector","contractor","resident"].map(function(k){var s=sigs[tour.id+"_"+k];var l=k==="inspector"?"מפקח":k==="contractor"?"קבלן":"דייר";return s?e("div",{key:k,style:{textAlign:"center"}},e("img",{src:s,style:{height:"38px",border:"1px solid #bcd4f0",borderRadius:"6px",background:"#f8faff",display:"block"}}),e("div",{style:{fontSize:"10px",color:"#059669",marginTop:"2px"}},"✓ "+l)):null;})
               ),
-              tf.length===0?e("div",{style:{color:"#7fafd6",fontSize:"14px",marginBottom:"11px"}},"אין ממצאים בסיור זה"):tf.map(function(f){return e(FindingCard,{key:f.id,f:f,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
+              tf.length===0?e("div",{style:{color:"#7fafd6",fontSize:"14px",marginBottom:"11px"}},"אין ממצאים בסיור זה"):tf.map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
               !isAdding
                 ?e("button",{onClick:function(){setRepAddId(tour.id);setRepF(emptyF());},style:{...BS,width:"100%",marginBottom:"11px",fontSize:"14px"}},"+ הוסף ממצא לסיור")
                 :renderForm(tour.id,repF,setRepF,function(){addFinding(tour.id,repF,function(){setRepF(emptyF());setRepAddId(null);});},function(){setRepAddId(null);}),
