@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.13-1"/>
+<meta name="app-version" content="2026.12.13-2"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -711,7 +711,9 @@ function App(){
     // "Updated" confirmation once after a new version starts for the first time
     try{
       var seen=localStorage.getItem("ideal_app_version");
-      if(seen&&seen!==APP_VERSION){setJustUpdated(true);setTimeout(function(){setJustUpdated(false);},5000);}
+      // No stored version but existing data = coming from a version that predates this check: also an update.
+      var hadData=(lsGet("ideal_tours",[]).length+lsGet("ideal_findings",[]).length)>0;
+      if((seen&&seen!==APP_VERSION)||(!seen&&hadData)){setJustUpdated(true);setTimeout(function(){setJustUpdated(false);},6000);}
       localStorage.setItem("ideal_app_version",APP_VERSION);
     }catch(e){}
     function check(){checkForUpdate().then(function(n){if(n)setUpdateReady(true);});}
@@ -936,12 +938,15 @@ function App(){
         ),
         e("button",{onClick:function(){window.location.reload();},style:{background:"#fff",color:"#1565c0",border:"none",borderRadius:"8px",padding:"9px 14px",fontWeight:"700",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"עדכן עכשיו")
       ),
-      justUpdated&&e("div",{style:{background:"#d1fae5",border:"1px solid #6ee7b7",color:"#047857",borderRadius:"12px",padding:"10px 13px",marginBottom:"13px",fontSize:"13px",fontWeight:"700"}},"✓ האפליקציה עודכנה לגרסה החדשה"),
+      justUpdated&&e("div",{style:{background:"#d1fae5",border:"1px solid #6ee7b7",color:"#047857",borderRadius:"12px",padding:"10px 13px",marginBottom:"13px",fontSize:"13px",fontWeight:"700"}},"✓ האפליקציה עודכנה לגרסה "+APP_VERSION),
 
       // DASHBOARD
       view==="dashboard"&&e("div",null,
         e("div",{style:{fontSize:"21px",fontWeight:"900",marginBottom:"2px"}},"לוח בקרה"),
-        e("div",{style:{color:"#7fafd6",fontSize:"12px",marginBottom:"13px"}},new Date().toLocaleDateString("he-IL",{weekday:"long",year:"numeric",month:"long",day:"numeric"})),
+        e("div",{style:{color:"#7fafd6",fontSize:"12px",marginBottom:"13px",display:"flex",justifyContent:"space-between",gap:"8px"}},
+          e("span",null,new Date().toLocaleDateString("he-IL",{weekday:"long",year:"numeric",month:"long",day:"numeric"})),
+          e("span",{id:"app-version-label",style:{whiteSpace:"nowrap"}},"גרסה "+APP_VERSION)
+        ),
         // Sync bar
         e("div",{style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"11px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px"}},
           e("div",{style:{flex:1}},
