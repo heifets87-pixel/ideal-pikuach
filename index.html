@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.13-3"/>
+<meta name="app-version" content="2026.12.13-4"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -272,12 +272,15 @@ function getDB(){
 }
 
 // ── Report ─────────────────────────────────────────────────
+var REPORT_PHOTO_H=250;   // photo height in the report, px at A4 width 794px (~66 mm)
 function buildReport(tour,findings,sigs){
   var tf=findings.filter(function(f){return f.tourId===tour.id;});
   var si=sigs[tour.id+"_inspector"]||"",sc=sigs[tour.id+"_contractor"]||"",sr=sigs[tour.id+"_resident"]||"";
   var rows=tf.map(function(f,i){
     var col=SEVC[f.severity]||"#aaa";
-    var photos=f.photos&&f.photos.length?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">'+f.photos.map(function(p){return '<img src="'+p+'" style="width:85px;height:85px;object-fit:cover;border-radius:6px;border:1px solid #bcd4f0"/>';}).join("")+"</div>":"";
+    // Photos at a readable size: fixed height, natural width (no cropping, no distortion; html2canvas
+    // ignores object-fit, so the aspect ratio comes from width:auto). About two landscape photos per row.
+    var photos=f.photos&&f.photos.length?'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">'+f.photos.map(function(p){return '<img src="'+p+'" style="height:'+REPORT_PHOTO_H+'px;width:auto;max-width:100%;border-radius:6px;border:1px solid #bcd4f0;display:block"/>';}).join("")+"</div>":"";
     return '<div style="border:1px solid #bcd4f0;border-right:4px solid '+col+';border-radius:8px;padding:10px;margin-bottom:8px;page-break-inside:avoid">'
       +'<b>'+(i+1)+'. '+(f.description||"")+'</b><br/>'
       +'<span style="background:'+col+'22;color:'+col+';border-radius:10px;padding:1px 7px;font-size:10px;margin-left:4px">'+f.severity+'</span>'
@@ -303,9 +306,9 @@ function buildReport(tour,findings,sigs){
     +stats+'<div style="background:#e8f1fb;border-radius:8px;padding:8px 14px;text-align:center;border:1px solid #bcd4f0"><div style="font-size:19px;font-weight:900;color:#059669">'+closed+'</div><div>סגורים</div></div></div>'
     +'<hr style="border:none;border-top:1px solid #bcd4f0;margin:10px 0"/>'+rows
     +'<div style="display:flex;gap:16px;margin-top:26px;padding-top:14px;border-top:2px solid #bcd4f0;flex-wrap:wrap">'
-    +'<div style="flex:1;min-width:120px;text-align:center">'+(si?'<img src="'+si+'" style="max-width:150px;height:55px;object-fit:contain;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">מפקח</div></div>'
-    +'<div style="flex:1;min-width:120px;text-align:center">'+(sc?'<img src="'+sc+'" style="max-width:150px;height:55px;object-fit:contain;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">קבלן</div></div>'
-    +'<div style="flex:1;min-width:120px;text-align:center">'+(sr?'<img src="'+sr+'" style="max-width:150px;height:55px;object-fit:contain;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">דייר</div></div>'
+    +'<div style="flex:1;min-width:120px;text-align:center">'+(si?'<img src="'+si+'" style="width:180px;height:60px;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block;background:#fff"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">מפקח</div></div>'
+    +'<div style="flex:1;min-width:120px;text-align:center">'+(sc?'<img src="'+sc+'" style="width:180px;height:60px;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block;background:#fff"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">קבלן</div></div>'
+    +'<div style="flex:1;min-width:120px;text-align:center">'+(sr?'<img src="'+sr+'" style="width:180px;height:60px;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block;background:#fff"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">דייר</div></div>'
     +'</div></body></html>';
 }
 
@@ -444,26 +447,52 @@ function Confirm(props){
 }
 
 // ── Signature Pad ──────────────────────────────────────────
+// Full-screen signature pad. The canvas fills the screen at device resolution; on save the
+// signature is trimmed to its strokes and centred on a fixed 900x300 (3:1) image, so it looks
+// the same in the report whatever the phone's screen shape.
+var SIG_OUT_W=900, SIG_OUT_H=300;
+function trimSignature(c){
+  var ctx=c.getContext("2d"),d=ctx.getImageData(0,0,c.width,c.height).data,x0=c.width,y0=c.height,x1=-1,y1=-1;
+  for(var y=0;y<c.height;y+=2)for(var x=0;x<c.width;x+=2){if(d[(y*c.width+x)*4+3]>0){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}}
+  var out=document.createElement("canvas");out.width=SIG_OUT_W;out.height=SIG_OUT_H;
+  if(x1<0)return out.toDataURL("image/png");
+  var pad=Math.round(Math.min(c.width,c.height)*0.02);
+  x0=Math.max(0,x0-pad);y0=Math.max(0,y0-pad);x1=Math.min(c.width,x1+pad);y1=Math.min(c.height,y1+pad);
+  var w=x1-x0,h=y1-y0,sc=Math.min((SIG_OUT_W*0.94)/w,(SIG_OUT_H*0.9)/h);
+  out.getContext("2d").drawImage(c,x0,y0,w,h,(SIG_OUT_W-w*sc)/2,(SIG_OUT_H-h*sc)/2,w*sc,h*sc);
+  return out.toDataURL("image/png");
+}
 function SigPad(props){
   var ref=useRef(),draw=useRef(false),last=useRef(null);
   var [drawn,setDrawn]=useState(false);
+  useEffect(function(){
+    // size the drawing surface to the on-screen canvas, at device pixel ratio (sharp lines)
+    function fit(){var c=ref.current;if(!c)return;var r=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+      c.width=Math.round(r.width*dpr);c.height=Math.round(r.height*dpr);setDrawn(false);}
+    fit();
+    var prev=document.body.style.overflow;document.body.style.overflow="hidden";
+    window.addEventListener("orientationchange",fit);
+    return function(){document.body.style.overflow=prev;window.removeEventListener("orientationchange",fit);};
+  },[]);
   function getPos(ev,c){var r=c.getBoundingClientRect(),s=ev.touches?ev.touches[0]:ev;return{x:(s.clientX-r.left)*(c.width/r.width),y:(s.clientY-r.top)*(c.height/r.height)};}
   function dn(ev){ev.preventDefault();draw.current=true;last.current=getPos(ev,ref.current);}
-  function mv(ev){ev.preventDefault();if(!draw.current)return;var c=ref.current,ctx=c.getContext("2d"),p=getPos(ev,c);ctx.beginPath();ctx.moveTo(last.current.x,last.current.y);ctx.lineTo(p.x,p.y);ctx.strokeStyle="#1565c0";ctx.lineWidth=3;ctx.lineCap="round";ctx.stroke();last.current=p;setDrawn(true);}
+  function mv(ev){ev.preventDefault();if(!draw.current)return;var c=ref.current,ctx=c.getContext("2d"),p=getPos(ev,c);ctx.beginPath();ctx.moveTo(last.current.x,last.current.y);ctx.lineTo(p.x,p.y);ctx.strokeStyle="#1565c0";ctx.lineWidth=3.5*(window.devicePixelRatio||1);ctx.lineCap="round";ctx.lineJoin="round";ctx.stroke();last.current=p;setDrawn(true);}
   function up(){draw.current=false;}
   function clr(){ref.current.getContext("2d").clearRect(0,0,ref.current.width,ref.current.height);setDrawn(false);}
-  return e("div",{style:{background:"#e8f1fb",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"14px",marginTop:"10px"}},
-    e("div",{style:{fontWeight:"700",marginBottom:"8px",color:"#1e3a5f"}},"✍️ "+props.label),
-    props.existing&&e("div",{style:{marginBottom:"8px",display:"flex",alignItems:"center",gap:"8px"}},
-      e("img",{src:props.existing,style:{height:"32px",border:"1px solid #bcd4f0",borderRadius:"6px",background:"#fff"}}),
-      e("span",{style:{fontSize:"12px",color:"#059669"}},"✓ קיימת")
+  return e("div",{style:{position:"fixed",inset:0,zIndex:600,background:"#fff",display:"flex",flexDirection:"column",padding:"12px 12px max(12px, env(safe-area-inset-bottom))",direction:"rtl"}},
+    e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"8px",gap:"8px"}},
+      e("div",{style:{fontWeight:"900",fontSize:"18px",color:"#1e3a5f"}},"✍️ חתימת "+props.label),
+      props.existing&&e("div",{style:{display:"flex",alignItems:"center",gap:"6px"}},
+        e("span",{style:{fontSize:"12px",color:"#059669"}},"✓ קיימת"),
+        e("img",{src:props.existing,style:{height:"30px",border:"1px solid #bcd4f0",borderRadius:"6px",background:"#fff"}})
+      )
     ),
-    e("canvas",{ref:ref,width:600,height:150,style:{background:"#fff",borderRadius:"8px",border:"2px dashed #7fafd6",width:"100%",touchAction:"none",display:"block"},onMouseDown:dn,onMouseMove:mv,onMouseUp:up,onMouseLeave:up,onTouchStart:dn,onTouchMove:mv,onTouchEnd:up}),
-    e("div",{style:{fontSize:"11px",color:"#7fafd6",marginTop:"4px",textAlign:"center"}},"חתמו כאן באצבע"),
-    e("div",{style:{display:"flex",gap:"8px",marginTop:"10px"}},
-      e("button",{onClick:function(){drawn&&props.onSave(ref.current.toDataURL("image/png"));},style:{...BP,flex:1,opacity:drawn?1:.5,padding:"10px"}},"✓ אשר"),
-      e("button",{onClick:clr,style:{...BS,flex:1,padding:"10px"}},"🗑 נקה"),
-      e("button",{onClick:props.onCancel,style:{...BS,flex:1,padding:"10px"}},"ביטול")
+    e("canvas",{ref:ref,style:{flex:1,minHeight:0,width:"100%",background:"#fff",borderRadius:"10px",border:"2px dashed #7fafd6",touchAction:"none",display:"block"},onMouseDown:dn,onMouseMove:mv,onMouseUp:up,onMouseLeave:up,onTouchStart:dn,onTouchMove:mv,onTouchEnd:up}),
+    e("div",{style:{fontSize:"12px",color:"#7fafd6",margin:"6px 0 10px",textAlign:"center"}},"חתמו באצבע בתוך המסגרת • אפשר לסובב את הטלפון לרוחב"),
+    e("div",{style:{display:"flex",gap:"8px"}},
+      e("button",{onClick:function(){drawn&&props.onSave(trimSignature(ref.current));},style:{...BP,flex:2,opacity:drawn?1:.5,padding:"14px",fontSize:"16px"}},"✓ אשר"),
+      e("button",{onClick:clr,style:{...BS,flex:1,padding:"14px"}},"🗑 נקה"),
+      e("button",{onClick:props.onCancel,style:{...BS,flex:1,padding:"14px"}},"ביטול")
     )
   );
 }
@@ -624,8 +653,20 @@ function FindingForm(props){
   var allAreas=AREAS.concat(props.extraAreas||[]);
   var allUnits=ULOCS.concat(props.extraUnits||[]);
   var f=props.finding;
+  var [tmplName,setTmplName]=useState(null);   // null = closed; string = "save as template" open
+  var [tmplMsg,setTmplMsg]=useState("");
 
   function upd(k,v){props.onChange(Object.assign({},f,{[k]:v}));}
+  function openTmpl(){
+    if(!f.description.trim()){setTmplMsg("כתוב קודם תיאור לממצא");setTimeout(function(){setTmplMsg("");},2500);return;}
+    setTmplName(f.description.trim().split("\n")[0].slice(0,30));setTmplMsg("");
+  }
+  function saveTmpl(){
+    var name=(tmplName||"").replace(/\s+/g," ").trim();if(!name)return;
+    var replaced=props.onSaveTemplate({title:name,description:f.description.trim(),severity:f.severity,area:f.area});
+    setTmplName(null);setTmplMsg(replaced?"✓ התבנית \""+name+"\" עודכנה":"✓ נשמר כתבנית: "+name);
+    setTimeout(function(){setTmplMsg("");},3000);
+  }
 
   return e("div",{style:{background:"#e8f1fb",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"15px",marginTop:"10px"}},
     e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"12px"}},
@@ -663,6 +704,19 @@ function FindingForm(props){
       e("div",null,e("span",{style:LS},"אחראי לתיקון"),e("input",{value:f.responsible,onChange:function(ev){upd("responsible",ev.target.value);},placeholder:"שם / גורם",style:IS})),
       e("div",null,e("span",{style:LS},"תאריך יעד"),e("input",{type:"date",value:f.deadline,onChange:function(ev){upd("deadline",ev.target.value);},style:IS}))
     ),
+    // Save as template
+    props.onSaveTemplate&&(tmplName===null
+      ?e("button",{onClick:openTmpl,style:{background:"#fff",border:"1px dashed #c4b5fd",borderRadius:"8px",color:"#7c3aed",fontSize:"13px",padding:"8px 11px",cursor:"pointer",fontFamily:"inherit",width:"100%",marginTop:"9px"}},"⭐ שמור כתבנית")
+      :e("div",{style:{background:"#f5f3ff",border:"1px solid #c4b5fd",borderRadius:"10px",padding:"10px",marginTop:"9px"}},
+          e("span",{style:{...LS,color:"#7c3aed"}},"שם התבנית (יופיע ברשימת התבניות)"),
+          e("div",{style:{display:"flex",gap:"6px"}},
+            e("input",{value:tmplName,onChange:function(ev){setTmplName(ev.target.value);},onKeyDown:function(ev){if(ev.key==="Enter")saveTmpl();},style:{...IS,flex:1},autoFocus:true,placeholder:"לדוגמה: רטיבות בתקרה"}),
+            e("button",{onClick:saveTmpl,style:{...BP,padding:"10px 13px",background:"#7c3aed",opacity:(tmplName||"").trim()?1:.5}},"שמור"),
+            e("button",{onClick:function(){setTmplName(null);},style:{...BS,padding:"10px 11px"}},"✕")
+          ),
+          e("div",{style:{fontSize:"11px",color:"#7c3aed",marginTop:"5px"}},"נשמרים: תיאור, חומרה ואזור. לא נשמרים: תמונות, קומה, אחראי ותאריך.")
+        )),
+    tmplMsg&&e("div",{style:{fontSize:"12px",color:tmplMsg.indexOf("✓")===0?"#059669":"#dc2626",marginTop:"6px",textAlign:"center",fontWeight:"700"}},tmplMsg),
     e(PhotoBtns,{onAdd:function(imgs){props.onChange(Object.assign({},f,{photos:f.photos.concat(imgs)}));}}),
     f.photos.length>0&&e("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",marginTop:"9px"}},
       f.photos.map(function(p,i){return e("div",{key:i,style:{position:"relative"}},
@@ -737,7 +791,7 @@ function TmplMgr(props){
             e("div",{style:{marginBottom:"8px"}},e("span",{style:LS},"תיאור"),e("textarea",{value:form.description,onChange:function(ev){updf("description",ev.target.value);},rows:2,style:{...IS,resize:"vertical"}})),
             e("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"8px",marginBottom:"12px"}},
               e("div",null,e("span",{style:LS},"חומרה"),e("select",{value:form.severity,onChange:function(ev){updf("severity",ev.target.value);},style:IS},SEV.map(function(s){return e("option",{key:s},s);}))),
-              e("div",null,e("span",{style:LS},"אזור"),e("select",{value:form.area,onChange:function(ev){updf("area",ev.target.value);},style:IS},AREAS.map(function(a){return e("option",{key:a},a);})))
+              e("div",null,e("span",{style:LS},"אזור"),e("select",{value:form.area,onChange:function(ev){updf("area",ev.target.value);},style:IS},(function(){var l=AREAS.concat((props.extraAreas||[]).filter(function(a){return AREAS.indexOf(a)===-1;}));if(form.area&&l.indexOf(form.area)===-1)l=l.concat([form.area]);return l;})().map(function(a){return e("option",{key:a},a);})))
             ),
             e("div",{style:{display:"flex",gap:"8px"}},
               e("button",{onClick:save,style:{...BP,flex:1,padding:"10px"}},"שמור"),
@@ -835,6 +889,7 @@ function App(){
     p.userChoice.finally(function(){window.__installPrompt=null;setCanInstall(false);});
   }
   var syncTimer=useRef(null);
+  var pickerTarget=useRef(null);
   var toursRef=useRef(tours);
   var findingsRef=useRef(findings);
   var sigsRef=useRef(sigs);
@@ -1007,12 +1062,23 @@ function App(){
   // Shared form renderer
   function renderForm(tourId,f,setF,onSave,onCancel){
     return e(FindingForm,{finding:f,onChange:setF,onSave:onSave,onCancel:onCancel,
-      onTemplates:function(){setShowPicker(true);},extraAreas:extraAreas,onAddArea:addExtraArea,extraUnits:extraUnits,onAddUnit:addExtraUnit});
+      onTemplates:function(){pickerTarget.current=setF;setShowPicker(true);},extraAreas:extraAreas,onAddArea:addExtraArea,extraUnits:extraUnits,onAddUnit:addExtraUnit,
+      onSaveTemplate:saveAsTemplate});
+  }
+  // Save the current finding as a template; same title (ignoring spaces/case) updates the existing one.
+  function saveAsTemplate(t){
+    var key=function(x){return String(x||"").replace(/\s+/g," ").trim().toLowerCase();};
+    var cur=templatesRef.current||[];
+    var ex=cur.find(function(x){return key(x.title)===key(t.title);});
+    var icon=(TMPLS.find(function(x){return x.area===t.area;})||{}).icon||"📋";
+    var next=ex?cur.map(function(x){return x.id===ex.id?Object.assign({},x,t):x;}):cur.concat([Object.assign({id:gid(),icon:icon},t)]);
+    setTemplates(next);templatesRef.current=next;
+    return !!ex;
   }
 
   return e("div",{style:{fontFamily:"Heebo, Arial, sans-serif",direction:"rtl",minHeight:"100vh",background:"#e8f3fc",color:"#1e3a5f"}},
-    showPicker&&e(TmplPicker,{templates:templates,onSelect:function(t){setNewF(function(f){return Object.assign({},f,{description:t.description,severity:t.severity,area:t.area});});setShowForm(true);},onManage:function(){setShowMgr(true);},onClose:function(){setShowPicker(false);}}),
-    showMgr&&e(TmplMgr,{templates:templates,onUpdate:setTemplates,onClose:function(){setShowMgr(false);}}),
+    showPicker&&e(TmplPicker,{templates:templates,onSelect:function(t){var set=pickerTarget.current||setNewF;set(function(f){return Object.assign({},f,{description:t.description,severity:t.severity,area:t.area});});if(set===setNewF)setShowForm(true);pickerTarget.current=null;},onManage:function(){setShowMgr(true);},onClose:function(){setShowPicker(false);}}),
+    showMgr&&e(TmplMgr,{templates:templates,extraAreas:extraAreas,onUpdate:setTemplates,onClose:function(){setShowMgr(false);}}),
     delTourC&&e(Confirm,{msg:'למחוק סיור '+delTourC.name+' וכל ממצאיו?',onOk:function(){delTourFn(delTourC.id);setDelTourC(null);},onCancel:function(){setDelTourC(null);}}),
 
     // Top bar
@@ -1148,7 +1214,7 @@ function App(){
               !showForm
                 ?e("div",{style:{display:"flex",gap:"9px",marginTop:"9px"}},
                     e("button",{onClick:function(){setShowForm(true);},style:{...BP,flex:2,padding:"14px",fontSize:"15px"}},"+ הוסף ממצא"),
-                    e("button",{onClick:function(){setShowPicker(true);},style:{...BS,flex:1,padding:"14px",fontSize:"13px"}},"⚡ תבנית")
+                    e("button",{onClick:function(){pickerTarget.current=setNewF;setShowPicker(true);},style:{...BS,flex:1,padding:"14px",fontSize:"13px"}},"⚡ תבנית")
                   )
                 :renderForm(activeTour.id,newF,setNewF,function(){addFinding(activeTour.id,newF,function(){setNewF(emptyF());setShowForm(false);});},function(){setShowForm(false);})
             )
