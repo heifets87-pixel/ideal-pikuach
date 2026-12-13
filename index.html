@@ -61,11 +61,141 @@ const gid = () => Date.now().toString(36)+Math.random().toString(36).slice(2);
 const today = () => new Date().toLocaleDateString("he-IL");
 const nowt = () => new Date().toLocaleTimeString("he-IL",{hour:"2-digit",minute:"2-digit"});
 const overdue = d => { if(!d)return false; const dt=new Date(d),n=new Date(); return dt<n&&dt.toDateString()!==n.toDateString(); };
+// ── Storage: IndexedDB with in-memory cache ───────────────
+// All app data (tours, findings, photos, signatures...) is kept in IndexedDB,
+// which holds far more than localStorage (~5MB). Reads are served from an
+// in-memory cache loaded once at startup (Store.init), so lsGet stays
+// synchronous; lsSet updates the cache and writes to IndexedDB in the background.
+// Old data found in localStorage is migrated once (photos compressed on the way)
+// and left in place as a backup; it is no longer written to.
+const STORE_KEYS = ["ideal_tours","ideal_findings","ideal_sigs","ideal_templates","ideal_areas","ideal_units"];
+const Store = {
+  db:null, cache:{}, mode:"idb", warned:false,
+  open(){
+    return new Promise(function(res,rej){
+      if(!window.indexedDB){rej(new Error("no indexedDB"));return;}
+      var rq=indexedDB.open("ideal-pikuach",1);
+      rq.onupgradeneeded=function(){rq.result.createObjectStore("kv");};
+      rq.onsuccess=function(){res(rq.result);};
+      rq.onerror=function(){rej(rq.error);};
+    });
+  },
+  idbGetAll(){
+    var db=this.db;
+    return Promise.all(STORE_KEYS.map(function(k){
+      return new Promise(function(res,rej){
+        var rq=db.transaction("kv","readonly").objectStore("kv").get(k);
+        rq.onsuccess=function(){res([k,rq.result]);};
+        rq.onerror=function(){rej(rq.error);};
+      });
+    }));
+  },
+  idbPut(k,v){
+    var db=this.db;
+    return new Promise(function(res,rej){
+      var tx=db.transaction("kv","readwrite");
+      tx.objectStore("kv").put(v,k);
+      tx.oncomplete=function(){res();};
+      tx.onerror=function(){rej(tx.error);};
+      tx.onabort=function(){rej(tx.error||new Error("aborted"));};
+    });
+  },
+  lsRead(k){try{var v=localStorage.getItem(k);return v?JSON.parse(v):undefined;}catch(e){return undefined;}},
+  fail(err){
+    console.error("[IDEAL] save failed:",err);
+    if(this.warned)return;
+    this.warned=true;
+    alert("⚠️ השמירה במכשיר נכשלה – ייתכן שהזיכרון מלא.\nהנתונים האחרונים לא נשמרו. מומלץ לשלוח לענן ⬆️ או להדפיס דוח לפני סגירת האפליקציה.");
+    setTimeout(function(){Store.warned=false;},60000);
+  },
+  set(k,v){
+    this.cache[k]=v;
+    if(this.mode==="idb"){
+      this.idbPut(k,v).catch(function(err){Store.fail(err);});
+    }else{
+      try{localStorage.setItem(k,JSON.stringify(v));}catch(err){this.fail(err);}
+    }
+  },
+  init(){
+    var self=this;
+    return this.open().then(function(db){
+      self.db=db;
+      return self.idbGetAll();
+    }).then(function(pairs){
+      var migrated=false;
+      try{migrated=localStorage.getItem("ideal_idb_migrated")==="1";}catch(e){}
+      var migrate=[];
+      pairs.forEach(function(p){
+        var k=p[0],v=p[1];
+        if(v!==undefined)self.cache[k]=v;
+        if(migrated)return;
+        // One-time migration: take the localStorage copy only where IndexedDB has nothing yet.
+        var empty=v===undefined||v===null||(Array.isArray(v)&&v.length===0)||(typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===0);
+        var old=self.lsRead(k);
+        if(empty&&old!==undefined&&old!==null){self.cache[k]=old;migrate.push(k);}
+      });
+      if(migrated)return;
+      if(migrate.length)console.log("[IDEAL] migrating from localStorage:",migrate);
+      var f=migrate.indexOf("ideal_findings")!==-1?compressFindings(self.cache.ideal_findings):Promise.resolve(null);
+      return f.then(function(cf){
+        if(cf)self.cache.ideal_findings=cf;
+        return Promise.all(migrate.map(function(k){return self.idbPut(k,self.cache[k]);}));
+      }).then(function(){
+        try{localStorage.setItem("ideal_idb_migrated","1");}catch(e){}
+      });
+    }).then(function(){
+      if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(function(){});
+    }).catch(function(err){
+      // IndexedDB unavailable (e.g. some private-browsing modes): fall back to localStorage.
+      console.warn("[IDEAL] IndexedDB unavailable, using localStorage:",err);
+      self.mode="ls";
+      STORE_KEYS.forEach(function(k){var v=self.lsRead(k);if(v!==undefined)self.cache[k]=v;});
+    });
+  }
+};
+
+// ── Photo compression ─────────────────────────────────────
+// Phone photos are 2–5MB each. Resize so the long side is at most PHOTO_MAX px
+// and re-encode as JPEG; typically 150–400KB per photo.
+const PHOTO_MAX = 1600, PHOTO_Q = 0.7;
+function compressImage(src){
+  return new Promise(function(res){
+    var img=new Image();
+    img.onload=function(){
+      try{
+        var w=img.naturalWidth,h=img.naturalHeight,s=Math.min(1,PHOTO_MAX/Math.max(w,h));
+        var c=document.createElement("canvas");
+        c.width=Math.round(w*s);c.height=Math.round(h*s);
+        var ctx=c.getContext("2d");
+        ctx.fillStyle="#fff";ctx.fillRect(0,0,c.width,c.height);
+        ctx.drawImage(img,0,0,c.width,c.height);
+        var out=c.toDataURL("image/jpeg",PHOTO_Q);
+        res(out.length<src.length?out:src);
+      }catch(e){console.warn("[IDEAL] compress failed",e);res(src);}
+    };
+    img.onerror=function(){res(src);};
+    img.src=src;
+  });
+}
+function readFilesCompressed(fileList){
+  return Promise.all(Array.from(fileList).map(function(f){
+    return new Promise(function(r){var rd=new FileReader();rd.onload=function(){r(rd.result);};rd.onerror=function(){r(null);};rd.readAsDataURL(f);})
+      .then(function(d){return d?compressImage(d):null;});
+  })).then(function(a){return a.filter(Boolean);});
+}
+function compressFindings(list){
+  if(!Array.isArray(list))return Promise.resolve(list);
+  return Promise.all(list.map(function(f){
+    if(!f.photos||!f.photos.length)return f;
+    return Promise.all(f.photos.map(function(p){return typeof p==="string"&&p.length>400000?compressImage(p):p;}))
+      .then(function(ph){return Object.assign({},f,{photos:ph});});
+  }));
+}
+
 const lsGet = (k,def) => {
   try{
-    const v=localStorage.getItem(k);
-    if(!v)return def;
-    const parsed=JSON.parse(v);
+    const parsed=Store.cache[k];
+    if(parsed===undefined||parsed===null)return def;
     // Safety: if we expect an array but got something else, return default
     if(Array.isArray(def) && !Array.isArray(parsed)){
       console.warn('lsGet: expected array for key',k,'but got',typeof parsed,'- using default');
@@ -77,7 +207,7 @@ const lsGet = (k,def) => {
     return def;
   }
 };
-const lsSet = (k,v) => { try{localStorage.setItem(k,JSON.stringify(v));}catch{} };
+const lsSet = (k,v) => Store.set(k,v);
 const emptyF = () => ({description:"",severity:"בינוני",area:"כללי",floor:"",unitLoc:"",responsible:"",deadline:"",status:"פתוח",photos:[]});
 
 // ── Styles ─────────────────────────────────────────────────
@@ -224,16 +354,22 @@ function StatusBadge(props){
 // ── Photo Buttons ──────────────────────────────────────────
 function PhotoBtns(props){
   var fr=useRef(),cr=useRef();
+  var [busy,setBusy]=useState(false);
   function handle(ev){
     var files=Array.from(ev.target.files);
-    Promise.all(files.map(function(f){return new Promise(function(r){var rd=new FileReader();rd.onload=function(){r(rd.result);};rd.readAsDataURL(f);});})).then(props.onAdd);
     ev.target.value="";
+    if(!files.length)return;
+    setBusy(true);
+    readFilesCompressed(files).then(function(imgs){setBusy(false);if(imgs.length)props.onAdd(imgs);});
   }
-  return e("div",{style:{display:"flex",gap:"8px",marginTop:"10px"}},
-    e("input",{ref:cr,type:"file",accept:"image/*",capture:"environment",style:{display:"none"},onChange:handle}),
-    e("input",{ref:fr,type:"file",accept:"image/*",multiple:true,style:{display:"none"},onChange:handle}),
-    e("button",{onClick:function(){cr.current&&cr.current.click();},style:{...BP,flex:1,fontSize:"13px",padding:"11px"}},"📸 צלם"),
-    e("button",{onClick:function(){fr.current&&fr.current.click();},style:{...BS,flex:1,fontSize:"13px",padding:"11px"}},"🖼️ גלריה")
+  return e("div",null,
+    e("div",{style:{display:"flex",gap:"8px",marginTop:"10px"}},
+      e("input",{ref:cr,type:"file",accept:"image/*",capture:"environment",style:{display:"none"},onChange:handle}),
+      e("input",{ref:fr,type:"file",accept:"image/*",multiple:true,style:{display:"none"},onChange:handle}),
+      e("button",{disabled:busy,onClick:function(){cr.current&&cr.current.click();},style:{...BP,flex:1,fontSize:"13px",padding:"11px",opacity:busy?.5:1}},"📸 צלם"),
+      e("button",{disabled:busy,onClick:function(){fr.current&&fr.current.click();},style:{...BS,flex:1,fontSize:"13px",padding:"11px",opacity:busy?.5:1}},"🖼️ גלריה")
+    ),
+    busy&&e("div",{className:"spin",style:{fontSize:"12px",color:"#4a7aaa",marginTop:"6px",textAlign:"center"}},"🔄 מעבד תמונות...")
   );
 }
 
@@ -252,8 +388,8 @@ function FindingCard(props){
   function saveEdit(){if(!ed||!ed.description.trim())return;props.onEdit(f.id,ed);setEdit(false);setEd(null);}
   function handleEditFiles(ev){
     var files=Array.from(ev.target.files);
-    Promise.all(files.map(function(fl){return new Promise(function(r){var rd=new FileReader();rd.onload=function(){r(rd.result);};rd.readAsDataURL(fl);});})).then(function(imgs){setEd(function(d){return Object.assign({},d,{photos:(d.photos||[]).concat(imgs)});});});
     ev.target.value="";
+    readFilesCompressed(files).then(function(imgs){setEd(function(d){return d?Object.assign({},d,{photos:(d.photos||[]).concat(imgs)}):d;});});
   }
 
   var badges=e("div",{style:{display:"flex",flexWrap:"wrap",gap:"5px"}},
@@ -549,7 +685,7 @@ function App(){
 
   function pushToCloud(){
     var db=getDB2();if(!db){setSyncSt("error");return;}
-    // Always read from localStorage - most reliable source of truth
+    // Read from the storage cache (IndexedDB-backed) - same data the app saved
     var safeTours=lsGet("ideal_tours",[]);
     var safeFindings=lsGet("ideal_findings",[]);
     var safeSigs=lsGet("ideal_sigs",{});
@@ -876,7 +1012,10 @@ function App(){
   );
 }
 
-ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App,null));
+// Load saved data (IndexedDB, or one-time migration from localStorage) before first render.
+Store.init().then(function(){
+  ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App,null));
+});
 </script>
 </body>
 </html>
