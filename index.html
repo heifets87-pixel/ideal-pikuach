@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.13-4"/>
+<meta name="app-version" content="2026.12.14-2"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -84,7 +84,7 @@ const overdue = d => { if(!d)return false; const dt=new Date(d),n=new Date(); re
 // synchronous; lsSet updates the cache and writes to IndexedDB in the background.
 // Old data found in localStorage is migrated once (photos compressed on the way)
 // and left in place as a backup; it is no longer written to.
-const STORE_KEYS = ["ideal_tours","ideal_findings","ideal_sigs","ideal_templates","ideal_areas","ideal_units"];
+const STORE_KEYS = ["ideal_tours","ideal_findings","ideal_sigs","ideal_templates","ideal_areas","ideal_units","ideal_od_state"];
 const Store = {
   db:null, cache:{}, mode:"idb", warned:false,
   open(){
@@ -433,6 +433,345 @@ function shareReport(tour,findings,sigs){
 }
 
 // ── Confirm Dialog ─────────────────────────────────────────
+// ── OneDrive backup (Microsoft 365 work account) ──────────
+// Automatic backup to the user's own OneDrive, through Microsoft Graph:
+//   IDEAL פיקוח/תמונות/<project - tour - date>/<NN - description - id>.jpg   every photo, uploaded once
+//   IDEAL פיקוח/גיבוי/ideal-backup-latest.json                               all data (photos as file paths)
+//   IDEAL פיקוח/גיבוי/ideal-backup-YYYY-MM-DD.json                           last state of each day
+// Nothing is ever deleted from OneDrive. Sign-in uses MSAL (libs/msal-browser.min.js) with the app
+// registration the user created in their organization (client ID + tenant ID, entered in the app).
+// Photos stay on the phone too: the reports and PDF are built from the phone's copy.
+var OD_ROOT="IDEAL פיקוח", OD_SCOPES=["Files.ReadWrite","User.Read"], OD_GRAPH="https://graph.microsoft.com/v1.0";
+var OD_GUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function odErr(code,msg){var e=new Error(msg||code);e.odCode=code;return e;}
+function odName(s,max){
+  // OneDrive file/folder name: no \ / : * ? " < > | # %, no trailing dot/space, limited length
+  s=String(s||"").replace(/[\\\/:*?"<>|#%\u0000-\u001f]/g," ").replace(/\s+/g," ").trim();
+  if(s.length>(max||60))s=s.slice(0,max||60).trim();
+  s=s.replace(/[. ]+$/,"");
+  return s||"ללא שם";
+}
+function odPhotoData(dataUrl){var i=String(dataUrl).indexOf(",");return i===-1?"":String(dataUrl).slice(i+1);}
+function odHash(str){
+  return crypto.subtle.digest("SHA-256",new TextEncoder().encode(str)).then(function(h){
+    return Array.from(new Uint8Array(h)).slice(0,12).map(function(x){return x.toString(16).padStart(2,"0");}).join("");
+  });
+}
+function odDay(d){d=d||new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+function odTourFolder(t,f){
+  var name=t?((t.project||"ללא פרויקט")+" - "+t.name+" - "+(t.date||"")):("סיור "+((f&&f.tourName)||"ללא שם"));
+  return OD_ROOT+"/תמונות/"+odName(name,90);
+}
+function odPath(p){return "/me/drive/root:/"+p.split("/").map(encodeURIComponent).join("/")+":";}
+
+var OD={
+  st:{phase:"off"}, listeners:[], pca:null, account:null, ready:null, busy:false, again:false, folders:{}, notBefore:0,
+  set(patch){this.st=Object.assign({},this.st,patch);var s=this.st;this.listeners.forEach(function(l){l(s);});},
+  cfg(){try{return JSON.parse(localStorage.getItem("ideal_od_cfg")||"null");}catch(e){return null;}},
+  saveCfg(c){localStorage.setItem("ideal_od_cfg",JSON.stringify(c));this.pca=null;this.ready=null;this.account=null;this.folders={};},
+  state(){return lsGet("ideal_od_state",{photos:{}});},
+  saveState(s){lsSet("ideal_od_state",s);},
+  redirectUri(){return location.origin+location.pathname.replace(/[^\/]*$/,"")+"redirect.html";},
+  init(){
+    if(this.ready)return this.ready;
+    var c=this.cfg(),self=this;
+    if(!c||!OD_GUID.test(c.clientId||"")||!OD_GUID.test(c.tenantId||"")){this.set({phase:"off"});return Promise.resolve(false);}
+    this.ready=loadScriptOnce("libs/msal-browser.min.js").then(function(){
+      self.pca=new msal.PublicClientApplication({
+        auth:{clientId:c.clientId,authority:"https://login.microsoftonline.com/"+c.tenantId,redirectUri:self.redirectUri(),postLogoutRedirectUri:self.redirectUri()},
+        cache:{cacheLocation:"localStorage"}   // stay signed in when the app is closed
+      });
+      return self.pca.initialize();
+    }).then(function(){return self.pca.handleRedirectPromise();})
+    .then(function(r){
+      var acc=(r&&r.account)||self.pca.getActiveAccount()||self.pca.getAllAccounts()[0]||null;
+      var was=localStorage.getItem("ideal_od_user");
+      // MSAL keeps the saved sign-in only for the browser session unless "Stay signed in" was chosen.
+      // If it is gone but this phone was connected before, try a silent sign-in with the Microsoft session.
+      if(acc||!was)return {acc:acc,fresh:!!(r&&r.account)};
+      return self.pca.ssoSilent({scopes:OD_SCOPES,loginHint:was}).then(function(x){return {acc:x.account};})
+        .catch(function(err){console.warn("[IDEAL] OneDrive silent sign-in:",err&&err.errorCode);return {acc:null,needLogin:true};});
+    }).then(function(o){
+      var acc=o.acc;
+      self.account=acc;
+      if(acc){self.pca.setActiveAccount(acc);try{localStorage.setItem("ideal_od_user",acc.username);}catch(e){}}
+      self.set(acc?{phase:self.st.phase==="off"||self.st.phase==="signed_out"||self.st.phase==="init"||self.st.phase==="login_needed"?"idle":self.st.phase,user:acc.username}
+        :o.needLogin?{phase:navigator.onLine?"login_needed":"offline",msg:navigator.onLine?"":"אין קליטה – יגובה כשתחזור הקליטה",user:localStorage.getItem("ideal_od_user")}:{phase:"signed_out",user:""});
+      return !!acc;
+    }).catch(function(err){
+      console.error("[IDEAL] OneDrive init:",err);
+      self.ready=null;
+      self.set({phase:"error",msg:!navigator.onLine?"אין קליטה":"החיבור נכשל: "+(err.errorCode||err.message)});
+      return false;
+    });
+    return this.ready;
+  },
+  login(){
+    var self=this;
+    return this.init().then(function(){
+      if(!self.pca)throw odErr("no_config","חסרים פרטי חיבור");
+      var hint=self.account?self.account.username:localStorage.getItem("ideal_od_user");
+      return self.pca.loginRedirect({scopes:OD_SCOPES,loginHint:hint||undefined,prompt:hint?undefined:"select_account"});
+    }).catch(function(err){self.set({phase:"error",msg:"ההתחברות נכשלה: "+(err.errorCode||err.message)});});
+  },
+  logout(){
+    var self=this;
+    return (this.pca?this.pca.clearCache():Promise.resolve()).catch(function(){}).then(function(){
+      try{localStorage.removeItem("ideal_od_user");}catch(e){}
+      self.account=null;self.ready=null;self.pca=null;self.folders={};self.set({phase:self.cfg()?"signed_out":"off",user:"",msg:""});
+    });
+  },
+  token(){
+    var self=this;
+    if(!this.account&&(this.st.phase==="offline"||this.st.phase==="error"))this.ready=null;   // retry the sign-in check
+    return this.init().then(function(ok){
+      if(!ok||!self.account)throw odErr(self.st.phase==="login_needed"?"login_needed":self.st.phase==="offline"?"offline":"signed_out");
+      return self.pca.acquireTokenSilent({scopes:OD_SCOPES,account:self.account});
+    }).then(function(r){return r.accessToken;}).catch(function(err){
+      if(err.odCode)throw err;
+      if(!navigator.onLine)throw odErr("offline");
+      // refresh token expired (24h for web apps) and silent renewal failed: one tap to reconnect
+      if(err instanceof msal.InteractionRequiredAuthError||err instanceof msal.BrowserAuthError)throw odErr("login_needed",err.errorCode);
+      throw err;
+    });
+  },
+  graph(tok,method,url,body,ctype){
+    return fetch(url.indexOf("https://")===0?url:OD_GRAPH+url,{method:method,headers:Object.assign({Authorization:"Bearer "+tok},ctype?{"Content-Type":ctype}:{}),body:body})
+      .catch(function(){throw odErr("offline");})
+      .then(function(r){
+        if(r.ok)return r.status===204?null:r.json();
+        return r.text().then(function(t){var e=odErr("http_"+r.status,t.slice(0,300));e.status=r.status;e.retryAfter=+r.headers.get("Retry-After")||0;throw e;});
+      });
+  },
+  ensureFolder(tok,folder){
+    // create each missing folder on the way (Graph does not promise to create parents on upload)
+    var self=this,parts=folder.split("/"),p=Promise.resolve();
+    parts.forEach(function(name,i){
+      var path=parts.slice(0,i+1).join("/"),parent=parts.slice(0,i).join("/");
+      p=p.then(function(){
+        if(self.folders[path])return;
+        return self.graph(tok,"GET",odPath(path)+"?select=id").catch(function(err){
+          if(err.status!==404)throw err;
+          return self.graph(tok,"POST",(parent?odPath(parent):"/me/drive/root")+"/children",JSON.stringify({name:name,folder:{},"@microsoft.graph.conflictBehavior":"fail"}),"application/json")
+            .catch(function(e2){if(e2.status!==409)throw e2;});
+        }).then(function(){self.folders[path]=true;});
+      });
+    });
+    return p;
+  },
+  put(tok,path,body,ctype){
+    var self=this;
+    return this.ensureFolder(tok,path.split("/").slice(0,-1).join("/")).then(function(){
+      return self.graph(tok,"PUT",odPath(path)+"/content",body,ctype);
+    });
+  },
+  download(tok,path){
+    // /content answers with a redirect that browsers can't follow with CORS; the item's
+    // pre-authenticated downloadUrl is the documented way for web apps.
+    var self=this;
+    return this.graph(tok,"GET",odPath(path)).then(function(it){
+      var u=it&&it["@microsoft.graph.downloadUrl"];if(!u)throw odErr("no_download");
+      return fetch(u).catch(function(){throw odErr("offline");}).then(function(r){if(!r.ok)throw odErr("http_"+r.status);return r;});
+    });
+  },
+  fetchBackup(tok){
+    return this.download(tok,OD_ROOT+"/גיבוי/ideal-backup-latest.json").then(function(r){return r.json();})
+      .catch(function(err){if(err.status===404)return null;throw err;});
+  },
+  // Build the backup document; photos become OneDrive file paths (photoFiles).
+  buildBackup(d,paths){
+    return {app:"IDEAL פיקוח",format:1,version:APP_VERSION,
+      tours:d.tours,
+      findings:d.findings.map(function(f){
+        var o=Object.assign({},f);delete o.photos;
+        o.photoFiles=(paths[f.id]||[]);o.photoCount=photoCountOf(f);
+        return o;
+      }),
+      sigs:d.sigs,templates:d.templates,extraAreas:d.extraAreas,extraUnits:d.extraUnits};
+  },
+  errText(err){
+    var c=err&&err.odCode||"";
+    if(c==="offline")return "אין קליטה – יגובה כשתחזור הקליטה";
+    if(c==="http_403")return "אין הרשאה לכתוב ב-OneDrive (בדוק הרשאות האפליקציה)";
+    if(c==="http_507")return "אין מקום ב-OneDrive";
+    if(c==="http_401")return "החיבור פג – התחבר מחדש";
+    if(c==="http_429"||c==="http_503")return "OneDrive עמוס – ננסה שוב בעוד כמה דקות";
+    return "שגיאה: "+(c||err.message||err);
+  },
+  // Upload new photos, then the backup if anything changed. getData() returns the app's current data.
+  sync(getData,opts){
+    opts=opts||{};
+    var self=this;
+    if(this.busy){this.again=true;return Promise.resolve();}
+    if(!opts.manual&&Date.now()<this.notBefore)return Promise.resolve();
+    this.busy=true;this.again=false;
+    var tok,st=this.state(),d=getData(),uploaded=0;
+    st.photos=st.photos||{};
+    var toursById={};d.tours.forEach(function(t){toursById[t.id]=t;});
+    var jobs=[],paths={};   // paths: findingId -> [OneDrive path per photo]
+    return this.token().then(function(t){
+      tok=t;self.set({phase:"syncing",msg:"בודק מה חדש..."});
+      // which photos are not in OneDrive yet (by content fingerprint)
+      var p=Promise.resolve(),pos={};
+      d.findings.forEach(function(f){
+        pos[f.tourId]=(pos[f.tourId]||0)+1;var n=pos[f.tourId];
+        (f.photos||[]).forEach(function(ph,k){
+          p=p.then(function(){return odHash(odPhotoData(ph));}).then(function(h){
+            var path=st.photos[h];
+            if(!path){
+              path=odTourFolder(toursById[f.tourId],f)+"/"+odName(String(n).padStart(2,"0")+" - "+f.description,50)+" - "+h.slice(0,8)+".jpg";
+              jobs.push({h:h,path:path,data:ph});
+            }
+            (paths[f.id]=paths[f.id]||[])[k]=path;
+          });
+        });
+      });
+      return p;
+    }).then(function(){
+      var total=jobs.length,p=Promise.resolve();
+      jobs.forEach(function(j,i){
+        p=p.then(function(){
+          self.set({phase:"syncing",msg:"מעלה תמונה "+(i+1)+" מתוך "+total,pending:total-i});
+          return fetch(j.data).then(function(r){return r.blob();}).then(function(b){return self.put(tok,j.path,b,"image/jpeg");})
+            .then(function(){st.photos[j.h]=j.path;uploaded++;self.saveState(st);});
+        });
+      });
+      return p;
+    }).then(function(){
+      var data=self.buildBackup(d,paths),body=JSON.stringify(data);
+      var empty=d.tours.length===0&&d.findings.length===0;
+      return odHash(body).then(function(h){
+        if(empty)return "empty";                                   // never overwrite a backup with an empty phone
+        if(h===st.backupHash&&st.backupDay===odDay()&&!opts.manual)return "same";
+        // First backup from this phone: don't overwrite a bigger backup (e.g. new phone, data not restored yet)
+        var check=st.backupAt||opts.force?Promise.resolve(null):self.fetchBackup(tok);
+        return check.then(function(remote){
+          if(remote&&((remote.findings||[]).length>d.findings.length||(remote.tours||[]).length>d.tours.length)){
+            self.set({conflict:{tours:(remote.tours||[]).length,findings:(remote.findings||[]).length,at:remote.createdAt}});
+            return "conflict";
+          }
+          self.set({phase:"syncing",msg:"שומר גיבוי...",pending:0});
+          data.createdAt=new Date().toISOString();body=JSON.stringify(data);
+          return self.put(tok,OD_ROOT+"/גיבוי/ideal-backup-latest.json",body,"application/json")
+            .then(function(){return self.put(tok,OD_ROOT+"/גיבוי/ideal-backup-"+odDay()+".json",body,"application/json");})
+            .then(function(){st.backupHash=h;st.backupDay=odDay();st.backupAt=data.createdAt;self.saveState(st);self.set({conflict:null});return "saved";});
+        });
+      });
+    }).then(function(res){
+      self.set({phase:"ok",msg:"",pending:0,lastAt:st.backupAt||self.st.lastAt,lastRes:res,uploaded:uploaded,photoTotal:Object.keys(st.photos).length});
+    }).catch(function(err){
+      var c=err.odCode;
+      if(c==="signed_out")self.set({phase:"signed_out"});
+      else if(c==="login_needed"||c==="http_401")self.set({phase:"login_needed",msg:""});
+      else{
+        console.error("[IDEAL] OneDrive sync:",err);
+        if(err.retryAfter||c==="http_429"||c==="http_503")self.notBefore=Date.now()+Math.max(60,err.retryAfter||300)*1000;
+        self.set({phase:c==="offline"?"offline":"error",msg:self.errText(err),pending:jobs.length-uploaded});
+      }
+    }).then(function(){
+      self.busy=false;
+      if(self.again)setTimeout(function(){self.sync(getData);},2000);
+    });
+  },
+  // Download the latest backup with its photos. Returns {data, missing} for the app to apply.
+  restore(onProgress,confirmFn){
+    var self=this,tok,st=this.state(),missing=0;st.photos=st.photos||{};
+    return this.token().then(function(t){tok=t;return self.fetchBackup(tok);}).then(function(b){
+      if(!b)return null;
+      if(confirmFn&&!confirmFn(b))return "cancel";
+      var list=[];b.findings.forEach(function(f){(f.photoFiles||[]).forEach(function(p){if(p)list.push(p);});});
+      var got={},p=Promise.resolve();
+      list.forEach(function(path,i){
+        p=p.then(function(){
+          onProgress&&onProgress(i+1,list.length);
+          return self.download(tok,path).then(function(r){return r.blob();}).then(function(bl){
+            return new Promise(function(res){var fr=new FileReader();fr.onload=function(){res("data:image/jpeg;base64,"+odPhotoData(fr.result));};fr.readAsDataURL(bl);});
+          }).then(function(u){got[path]=u;return odHash(odPhotoData(u)).then(function(h){st.photos[h]=path;});})
+            .catch(function(err){if(err.odCode==="offline")throw err;missing++;});
+        });
+      });
+      return p.then(function(){
+        var findings=b.findings.map(function(f){
+          var o=Object.assign({},f),ph=(f.photoFiles||[]).map(function(x){return got[x];}).filter(Boolean);
+          delete o.photoFiles;o.photos=ph;
+          if(ph.length<(f.photoCount||0))o.photoCount=f.photoCount;else delete o.photoCount;
+          return o;
+        });
+        st.backupAt=b.createdAt;self.saveState(st);self.set({conflict:null});
+        return {data:{tours:b.tours||[],findings:findings,sigs:b.sigs||{},templates:b.templates,extraAreas:b.extraAreas||[],extraUnits:b.extraUnits||[]},createdAt:b.createdAt,missing:missing,photos:list.length};
+      });
+    });
+  },
+  folderUrl(){
+    var self=this;
+    return this.token().then(function(tok){return self.graph(tok,"GET",odPath(OD_ROOT)+"?select=webUrl");}).then(function(it){return it.webUrl;});
+  }
+};
+
+OD.st={phase:OD.cfg()?"init":"off"};
+function odStatusText(od){
+  var t=od.lastAt?new Date(od.lastAt).toLocaleString("he-IL",{day:"numeric",month:"numeric",hour:"2-digit",minute:"2-digit"}):"";
+  switch(od.phase){
+    case "off":return "לא מוגדר – גיבוי אוטומטי של הנתונים והתמונות";
+    case "init":return "מתחבר...";
+    case "signed_out":return "לא מחובר";
+    case "login_needed":return "⚠️ צריך להתחבר מחדש (בערך פעם ביום). התמונות ממתינות בטלפון";
+    case "syncing":return "🔄 "+(od.msg||"מגבה...");
+    case "offline":return "📴 "+od.msg+(od.pending?" ("+od.pending+" תמונות ממתינות)":"");
+    case "error":return "⚠️ "+od.msg;
+    case "ok":return od.conflict?"⏸ קובץ הגיבוי לא עודכן – ראה למטה":od.lastRes==="empty"?"✓ מחובר – אין עדיין נתונים לגבות":"✓ מגובה"+(t?" · "+t:"")+(od.photoTotal?" · "+od.photoTotal+" תמונות":"");
+    default:return od.user?"✓ מחובר":"";
+  }
+}
+function OdPanel(props){
+  var od=props.od,c=OD.cfg()||{};
+  var [cid,setCid]=useState(c.clientId||""),[tid,setTid]=useState(c.tenantId||""),[copied,setCopied]=useState(false);
+  var ok=OD_GUID.test(cid.trim())&&OD_GUID.test(tid.trim());
+  var ru=OD.redirectUri();
+  function save(){if(!ok)return;OD.saveCfg({clientId:cid.trim(),tenantId:tid.trim()});OD.init();props.onClose();}
+  function copy(){try{navigator.clipboard.writeText(ru).then(function(){setCopied(true);setTimeout(function(){setCopied(false);},2000);});}catch(e){}}
+  var row={background:"#fff",border:"1px solid #bcd4f0",borderRadius:"10px",padding:"11px",marginBottom:"10px"};
+  return e("div",{style:{position:"fixed",inset:0,background:"rgba(14,42,77,.45)",zIndex:500,display:"flex",alignItems:"flex-end",justifyContent:"center"}},
+    e("div",{style:{background:"#f0f7ff",width:"100%",maxWidth:"560px",maxHeight:"92vh",overflowY:"auto",borderRadius:"16px 16px 0 0",padding:"16px 15px 24px",direction:"rtl"}},
+      e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"12px"}},
+        e("div",{style:{fontWeight:"900",fontSize:"18px"}},"☁️ גיבוי ל-OneDrive"),
+        e("button",{onClick:props.onClose,style:{...BS,padding:"7px 12px"}},"✕")
+      ),
+      OD.account&&e("div",{style:row},
+        e("div",{style:{fontSize:"13px",marginBottom:"8px"}},"מחובר כ: ",e("b",null,OD.account.username)),
+        e("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap"}},
+          e("button",{onClick:props.onOpenFolder,style:{...BS,flex:1,padding:"10px",fontSize:"13px"}},"📂 פתח תיקייה"),
+          e("button",{onClick:props.onRestore,style:{...BS,flex:1,padding:"10px",fontSize:"13px"}},"⬇️ שחזר מגיבוי"),
+          e("button",{onClick:function(){OD.logout();props.onClose();},style:{...BD,padding:"10px",fontSize:"13px"}},"התנתק")
+        )
+      ),
+      e("div",{style:row},
+        e("div",{style:{fontWeight:"700",fontSize:"14px",marginBottom:"6px"}},"פרטי האפליקציה ב-Microsoft (פעם אחת)"),
+        e("div",{style:{fontSize:"12px",color:"#4a7aaa",marginBottom:"8px",lineHeight:"1.5"}},"מתוך רישום האפליקציה ב-Microsoft Entra (App registrations ← Overview). אלה מזהים, לא סיסמה."),
+        e("span",{style:LS},"Application (client) ID"),
+        e("input",{value:cid,onChange:function(ev){setCid(ev.target.value);},placeholder:"xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",dir:"ltr",style:{...IS,fontFamily:"monospace",fontSize:"13px"}}),
+        e("span",{style:{...LS,marginTop:"8px"}},"Directory (tenant) ID"),
+        e("input",{value:tid,onChange:function(ev){setTid(ev.target.value);},placeholder:"xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",dir:"ltr",style:{...IS,fontFamily:"monospace",fontSize:"13px"}}),
+        (cid||tid)&&!ok&&e("div",{style:{fontSize:"12px",color:"#dc2626",marginTop:"6px"}},"מזהה צריך להיות בפורמט xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"),
+        e("span",{style:{...LS,marginTop:"10px"}},"Redirect URI (להעתיק לרישום, סוג Single-page application)"),
+        e("div",{style:{display:"flex",gap:"6px"}},
+          e("input",{value:ru,readOnly:true,dir:"ltr",style:{...IS,fontFamily:"monospace",fontSize:"12px",flex:1}}),
+          e("button",{onClick:copy,style:{...BS,padding:"8px 10px",fontSize:"12px"}},copied?"✓":"העתק")
+        ),
+        e("button",{onClick:save,style:{...BP,width:"100%",marginTop:"12px",opacity:ok?1:.5}},"שמור")
+      ),
+      (props.fbHidden||props.fbShow)&&e("div",{id:"fb-toggle",style:{...row,fontSize:"12px",display:"flex",alignItems:"center",gap:"8px"}},
+        e("div",{style:{flex:1}},props.fbHidden?"סנכרון הענן הישן (Firebase) הוסתר, כי הגיבוי ל-OneDrive עובד.":"סנכרון הענן הישן (Firebase) מוצג."),
+        e("button",{onClick:function(){props.onFb(!props.fbShow);},style:{...BS,padding:"7px 11px",fontSize:"12px"}},props.fbHidden?"הצג":"הסתר")
+      ),
+      e("div",{style:{fontSize:"11px",color:"#4a7aaa",lineHeight:"1.6"}},
+        "מה נשמר: כל התמונות, ואחרי כל שינוי קובץ גיבוי של כל הנתונים (סיורים, ממצאים, חתימות, תבניות), בתיקייה \"IDEAL פיקוח\" ב-OneDrive שלך. ",
+        "שום דבר לא נמחק מ-OneDrive, גם אם מוחקים במכשיר. התמונות נשארות גם בטלפון."
+      )
+    )
+  );
+}
+
 function Confirm(props){
   return e("div",{style:{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:500,display:"flex",alignItems:"center",justifyContent:"center",padding:"20px"}},
     e("div",{style:{background:"#fff",borderRadius:"16px",padding:"24px",maxWidth:"320px",width:"100%",textAlign:"center"}},
@@ -862,6 +1201,12 @@ function App(){
   var [canInstall,setCanInstall]=useState(!!window.__installPrompt);
   var [updateReady,setUpdateReady]=useState(false);
   var [justUpdated,setJustUpdated]=useState(false);
+  var [odSt,setOd]=useState(OD.st);
+  var [showOd,setShowOd]=useState(false);
+  var [fbShow,setFbShow]=useState(function(){try{return localStorage.getItem("ideal_fb_show")==="1";}catch(e){return false;}});
+  // Firebase sync is replaced by OneDrive: its card hides once this phone has a successful OneDrive backup
+  var fbHidden=!fbShow&&!!(odSt.lastAt||(lsGet("ideal_od_state",{}).backupAt));
+  function toggleFb(v){try{localStorage.setItem("ideal_fb_show",v?"1":"0");}catch(e){}setFbShow(v);}
   useEffect(function(){
     // "Updated" confirmation once after a new version starts for the first time
     try{
@@ -902,6 +1247,52 @@ function App(){
   useEffect(function(){lsSet("ideal_areas",extraAreas);extraAreasRef.current=extraAreas;},[extraAreas]);
   useEffect(function(){lsSet("ideal_units",extraUnits);extraUnitsRef.current=extraUnits;},[extraUnits]);
   useEffect(function(){lsSet("ideal_templates",templates);templatesRef.current=templates;},[templates]);
+
+  // ── OneDrive automatic backup ──
+  var odTimer=useRef(null);
+  function odData(){return {tours:toursRef.current,findings:findingsRef.current,sigs:sigsRef.current,templates:templatesRef.current,extraAreas:extraAreasRef.current,extraUnits:extraUnitsRef.current};}
+  function odKick(ms){clearTimeout(odTimer.current);odTimer.current=setTimeout(function(){
+    if(OD.account)OD.sync(odData);
+    else if(OD.cfg()&&OD.st.phase==="offline"&&navigator.onLine){OD.ready=null;OD.init().then(function(ok){if(ok)OD.sync(odData);});}  // app opened without reception
+  },ms);}
+  useEffect(function(){
+    OD.listeners.push(setOd);
+    OD.init().then(function(ok){if(ok)odKick(3000);});
+    function onVis(){if(document.visibilityState==="visible")odKick(2000);}
+    function onOnline(){odKick(2000);}
+    var iv=setInterval(function(){odKick(0);},10*60*1000);
+    document.addEventListener("visibilitychange",onVis);window.addEventListener("online",onOnline);
+    return function(){OD.listeners=OD.listeners.filter(function(l){return l!==setOd;});clearInterval(iv);document.removeEventListener("visibilitychange",onVis);window.removeEventListener("online",onOnline);};
+  },[]);
+  // after every change: back up about 15 seconds later (changes in a row are batched)
+  useEffect(function(){odKick(15000);},[tours,findings,sigs,templates,extraAreas,extraUnits]);
+  function odRestore(){
+    setShowOd(false);
+    var curT=toursRef.current.length,curF=findingsRef.current.length;
+    OD.set({phase:"syncing",msg:"מוריד גיבוי..."});
+    OD.restore(function(i,n){OD.set({phase:"syncing",msg:"מוריד תמונה "+i+" מתוך "+n});},function(b){
+      var when=b.createdAt?new Date(b.createdAt).toLocaleString("he-IL"):"";
+      return window.confirm("גיבוי מ-OneDrive"+(when?" ("+when+")":"")+":\n"+(b.tours||[]).length+" סיורים, "+(b.findings||[]).length+" ממצאים.\n\nבטלפון עכשיו: "+curT+" סיורים, "+curF+" ממצאים.\n\nהשחזור יחליף את הנתונים בטלפון בנתוני הגיבוי. להמשיך?");
+    }).then(function(r){
+      if(r===null){OD.set({phase:"ok",msg:""});alert("לא נמצא גיבוי ב-OneDrive.");return;}
+      if(r==="cancel"){OD.set({phase:"ok",msg:""});return;}
+      var d=r.data;
+      setTours(d.tours);toursRef.current=d.tours;lsSet("ideal_tours",d.tours);
+      setFindings(d.findings);findingsRef.current=d.findings;lsSet("ideal_findings",d.findings);
+      setSigs(d.sigs);
+      if(d.templates){setTemplates(d.templates);templatesRef.current=d.templates;}
+      setExtraAreas(d.extraAreas);extraAreasRef.current=d.extraAreas;
+      setExtraUnits(d.extraUnits);extraUnitsRef.current=d.extraUnits;
+      OD.set({phase:"ok",msg:"",lastAt:r.createdAt});
+      alert("✓ שוחזרו "+d.tours.length+" סיורים ו-"+d.findings.length+" ממצאים"+(r.photos?" עם "+(r.photos-r.missing)+" תמונות":"")+"."+(r.missing?"\n⚠️ "+r.missing+" תמונות לא נמצאו ב-OneDrive.":""));
+    }).catch(function(err){
+      OD.set(err.odCode==="login_needed"?{phase:"login_needed"}:{phase:err.odCode==="offline"?"offline":"error",msg:OD.errText(err)});
+    });
+  }
+  function odOpenFolder(){
+    var w=window.open("about:blank","_blank");
+    OD.folderUrl().then(function(u){if(w)w.location.href=u;else location.href=u;}).catch(function(err){if(w)w.close();alert(err.status===404?"התיקייה עוד לא נוצרה – היא תיווצר בגיבוי הראשון.":OD.errText(err));});
+  }
 
   function setSigs(upd){setSigsRaw(function(prev){var n=typeof upd==="function"?upd(prev):upd;lsSet("ideal_sigs",n);sigsRef.current=n;return n;});}
 
@@ -1078,6 +1469,7 @@ function App(){
 
   return e("div",{style:{fontFamily:"Heebo, Arial, sans-serif",direction:"rtl",minHeight:"100vh",background:"#e8f3fc",color:"#1e3a5f"}},
     showPicker&&e(TmplPicker,{templates:templates,onSelect:function(t){var set=pickerTarget.current||setNewF;set(function(f){return Object.assign({},f,{description:t.description,severity:t.severity,area:t.area});});if(set===setNewF)setShowForm(true);pickerTarget.current=null;},onManage:function(){setShowMgr(true);},onClose:function(){setShowPicker(false);}}),
+    showOd&&e(OdPanel,{od:odSt,fbHidden:fbHidden,fbShow:fbShow,onFb:toggleFb,onClose:function(){setShowOd(false);},onRestore:odRestore,onOpenFolder:odOpenFolder}),
     showMgr&&e(TmplMgr,{templates:templates,extraAreas:extraAreas,onUpdate:setTemplates,onClose:function(){setShowMgr(false);}}),
     delTourC&&e(Confirm,{msg:'למחוק סיור '+delTourC.name+' וכל ממצאיו?',onOk:function(){delTourFn(delTourC.id);setDelTourC(null);},onCancel:function(){setDelTourC(null);}}),
 
@@ -1114,8 +1506,8 @@ function App(){
           e("span",null,new Date().toLocaleDateString("he-IL",{weekday:"long",year:"numeric",month:"long",day:"numeric"})),
           e("span",{id:"app-version-label",style:{whiteSpace:"nowrap"}},"גרסה "+APP_VERSION)
         ),
-        // Sync bar
-        e("div",{style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"11px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px"}},
+        // Sync bar (Firebase, old) – hidden once OneDrive backup works on this phone
+        !fbHidden&&e("div",{id:"fb-card",style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"11px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px"}},
           e("div",{style:{flex:1}},
             e("div",{style:{fontWeight:"700",fontSize:"13px"}},"☁️ סנכרון ענן"),
             e("div",{style:{fontSize:"11px",color:"#7fafd6"}},syncSt==="syncing"?"🔄 מסנכרן...":syncSt==="synced"?"✓ סונכרן":syncSt==="error_too_large"?"⚠️ לא נשלח: גדול מדי לענן":syncSt.indexOf("error")===0?"⚠️ שגיאה: "+syncSt.replace("error_",""):"שמור בכפתור ⬆️ | קבל ⬇️ ממכשיר אחר • תמונות נשמרות רק במכשיר")
@@ -1133,6 +1525,26 @@ function App(){
           },style:{...BS,padding:"8px 11px",fontSize:"11px"}},"🔧 בדוק"),
           e("button",{onClick:pullFromCloud,disabled:syncSt==="syncing",style:{...BS,padding:"8px 11px",fontSize:"12px"}},"⬇️ קבל"),
           e("button",{onClick:pushToCloud,disabled:syncSt==="syncing",style:{...BP,padding:"8px 11px",fontSize:"12px"}},"⬆️ שלח")
+        ),
+        // OneDrive backup
+        e("div",{id:"od-card",style:{background:"#fff",border:"1px solid "+(odSt.phase==="login_needed"||odSt.conflict?"#fdba74":"#bcd4f0"),borderRadius:"12px",padding:"11px 13px",marginBottom:"13px"}},
+          e("div",{style:{display:"flex",alignItems:"center",gap:"10px"}},
+            e("div",{style:{flex:1,minWidth:0}},
+              e("div",{style:{fontWeight:"700",fontSize:"13px"}},"🗂️ גיבוי OneDrive"),
+              e("div",{id:"od-status",style:{fontSize:"11px",color:odSt.phase==="error"||odSt.phase==="login_needed"?"#c2410c":"#7fafd6"}},odStatusText(odSt))
+            ),
+            odSt.phase==="off"&&e("button",{onClick:function(){setShowOd(true);},style:{...BP,padding:"8px 13px",fontSize:"12px"}},"הגדר"),
+            (odSt.phase==="signed_out"||odSt.phase==="login_needed")&&e("button",{onClick:function(){OD.login();},style:{...BP,padding:"8px 13px",fontSize:"12px",background:odSt.phase==="login_needed"?"#ea580c":"#1565c0"}},odSt.phase==="login_needed"?"התחבר מחדש":"התחבר"),
+            (odSt.phase==="ok"||odSt.phase==="error"||odSt.phase==="offline"||odSt.phase==="syncing"||odSt.phase==="idle")&&e("button",{onClick:function(){OD.sync(odData,{manual:true});},disabled:odSt.phase==="syncing",style:{...BS,padding:"8px 11px",fontSize:"12px",opacity:odSt.phase==="syncing"?.5:1}},"גבה עכשיו"),
+            odSt.phase!=="off"&&e("button",{onClick:function(){setShowOd(true);},"aria-label":"הגדרות OneDrive",style:{...BS,padding:"8px 10px",fontSize:"12px"}},"⚙️")
+          ),
+          odSt.conflict&&e("div",{style:{marginTop:"9px",background:"#fff7ed",borderRadius:"8px",padding:"9px",fontSize:"12px",color:"#9a3412",lineHeight:"1.5"}},
+            "ב-OneDrive יש גיבוי עם יותר נתונים מהטלפון ("+odSt.conflict.tours+" סיורים, "+odSt.conflict.findings+" ממצאים). הגיבוי לא נדרס. התמונות ממשיכות לעלות.",
+            e("div",{style:{display:"flex",gap:"6px",marginTop:"7px"}},
+              e("button",{onClick:odRestore,style:{...BP,flex:1,padding:"8px",fontSize:"12px"}},"⬇️ שחזר לטלפון"),
+              e("button",{onClick:function(){if(window.confirm("לדרוס את הגיבוי ב-OneDrive בנתוני הטלפון? (העותקים היומיים הקודמים נשארים)"))OD.sync(odData,{manual:true,force:true});},style:{...BS,flex:1,padding:"8px",fontSize:"12px"}},"גבה את הטלפון במקום")
+            )
+          )
         ),
         // Install as app (shown only when the browser offers installation)
         canInstall&&e("div",{style:{background:"#1565c0",color:"#fff",borderRadius:"12px",padding:"12px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px"}},

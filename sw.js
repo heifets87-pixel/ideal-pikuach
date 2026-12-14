@@ -2,12 +2,13 @@
 // Lets the installed app open without reception:
 //  - the app page (index.html): network first, cached copy if offline / slow (4s)
 //  - libraries (React, Firebase), fonts and icons: cache first
-//  - Firestore and other API traffic: never cached, always network
-const CACHE = "ideal-v6";
+//  - Firestore, Microsoft sign-in / OneDrive and other API traffic: never cached, always network
+//  - redirect.html (OneDrive sign-in return page): never cached, its URL carries the sign-in code
+const CACHE = "ideal-v7";
 const SHELL = ["./", "./index.html", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-192.png",
   "./icons/maskable-512.png", "./icons/apple-touch-icon.png",
-  "./libs/jspdf.umd.min.js", "./libs/html2canvas.min.js"];
+  "./libs/jspdf.umd.min.js", "./libs/html2canvas.min.js", "./libs/msal-browser.min.js"];
 const LIBS = [
   "https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js",
@@ -59,6 +60,7 @@ self.addEventListener("fetch", e => {
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {
     if (url.searchParams.has("version-check")) return; // update check: straight to the server, never cached
+    if (url.pathname.endsWith("/redirect.html")) return;  // OneDrive sign-in bridge: never cached, never served as the app page
     if (req.mode === "navigate" || url.pathname.endsWith("/index.html") || url.pathname.endsWith("/manifest.json")) {
       e.respondWith(networkFirst(req));
     } else if (url.pathname.includes("/icons/") || url.pathname.includes("/libs/")) {
