@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.14-1"/>
+<meta name="app-version" content="2026.12.14-2"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -760,6 +760,10 @@ function OdPanel(props){
         ),
         e("button",{onClick:save,style:{...BP,width:"100%",marginTop:"12px",opacity:ok?1:.5}},"שמור")
       ),
+      (props.fbHidden||props.fbShow)&&e("div",{id:"fb-toggle",style:{...row,fontSize:"12px",display:"flex",alignItems:"center",gap:"8px"}},
+        e("div",{style:{flex:1}},props.fbHidden?"סנכרון הענן הישן (Firebase) הוסתר, כי הגיבוי ל-OneDrive עובד.":"סנכרון הענן הישן (Firebase) מוצג."),
+        e("button",{onClick:function(){props.onFb(!props.fbShow);},style:{...BS,padding:"7px 11px",fontSize:"12px"}},props.fbHidden?"הצג":"הסתר")
+      ),
       e("div",{style:{fontSize:"11px",color:"#4a7aaa",lineHeight:"1.6"}},
         "מה נשמר: כל התמונות, ואחרי כל שינוי קובץ גיבוי של כל הנתונים (סיורים, ממצאים, חתימות, תבניות), בתיקייה \"IDEAL פיקוח\" ב-OneDrive שלך. ",
         "שום דבר לא נמחק מ-OneDrive, גם אם מוחקים במכשיר. התמונות נשארות גם בטלפון."
@@ -1199,6 +1203,10 @@ function App(){
   var [justUpdated,setJustUpdated]=useState(false);
   var [odSt,setOd]=useState(OD.st);
   var [showOd,setShowOd]=useState(false);
+  var [fbShow,setFbShow]=useState(function(){try{return localStorage.getItem("ideal_fb_show")==="1";}catch(e){return false;}});
+  // Firebase sync is replaced by OneDrive: its card hides once this phone has a successful OneDrive backup
+  var fbHidden=!fbShow&&!!(odSt.lastAt||(lsGet("ideal_od_state",{}).backupAt));
+  function toggleFb(v){try{localStorage.setItem("ideal_fb_show",v?"1":"0");}catch(e){}setFbShow(v);}
   useEffect(function(){
     // "Updated" confirmation once after a new version starts for the first time
     try{
@@ -1461,7 +1469,7 @@ function App(){
 
   return e("div",{style:{fontFamily:"Heebo, Arial, sans-serif",direction:"rtl",minHeight:"100vh",background:"#e8f3fc",color:"#1e3a5f"}},
     showPicker&&e(TmplPicker,{templates:templates,onSelect:function(t){var set=pickerTarget.current||setNewF;set(function(f){return Object.assign({},f,{description:t.description,severity:t.severity,area:t.area});});if(set===setNewF)setShowForm(true);pickerTarget.current=null;},onManage:function(){setShowMgr(true);},onClose:function(){setShowPicker(false);}}),
-    showOd&&e(OdPanel,{od:odSt,onClose:function(){setShowOd(false);},onRestore:odRestore,onOpenFolder:odOpenFolder}),
+    showOd&&e(OdPanel,{od:odSt,fbHidden:fbHidden,fbShow:fbShow,onFb:toggleFb,onClose:function(){setShowOd(false);},onRestore:odRestore,onOpenFolder:odOpenFolder}),
     showMgr&&e(TmplMgr,{templates:templates,extraAreas:extraAreas,onUpdate:setTemplates,onClose:function(){setShowMgr(false);}}),
     delTourC&&e(Confirm,{msg:'למחוק סיור '+delTourC.name+' וכל ממצאיו?',onOk:function(){delTourFn(delTourC.id);setDelTourC(null);},onCancel:function(){setDelTourC(null);}}),
 
@@ -1498,8 +1506,8 @@ function App(){
           e("span",null,new Date().toLocaleDateString("he-IL",{weekday:"long",year:"numeric",month:"long",day:"numeric"})),
           e("span",{id:"app-version-label",style:{whiteSpace:"nowrap"}},"גרסה "+APP_VERSION)
         ),
-        // Sync bar
-        e("div",{style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"11px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px"}},
+        // Sync bar (Firebase, old) – hidden once OneDrive backup works on this phone
+        !fbHidden&&e("div",{id:"fb-card",style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"11px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px"}},
           e("div",{style:{flex:1}},
             e("div",{style:{fontWeight:"700",fontSize:"13px"}},"☁️ סנכרון ענן"),
             e("div",{style:{fontSize:"11px",color:"#7fafd6"}},syncSt==="syncing"?"🔄 מסנכרן...":syncSt==="synced"?"✓ סונכרן":syncSt==="error_too_large"?"⚠️ לא נשלח: גדול מדי לענן":syncSt.indexOf("error")===0?"⚠️ שגיאה: "+syncSt.replace("error_",""):"שמור בכפתור ⬆️ | קבל ⬇️ ממכשיר אחר • תמונות נשמרות רק במכשיר")
