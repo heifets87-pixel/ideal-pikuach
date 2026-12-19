@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.14-2"/>
+<meta name="app-version" content="2026.12.19-1"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -84,7 +84,7 @@ const overdue = d => { if(!d)return false; const dt=new Date(d),n=new Date(); re
 // synchronous; lsSet updates the cache and writes to IndexedDB in the background.
 // Old data found in localStorage is migrated once (photos compressed on the way)
 // and left in place as a backup; it is no longer written to.
-const STORE_KEYS = ["ideal_tours","ideal_findings","ideal_sigs","ideal_templates","ideal_areas","ideal_units","ideal_od_state"];
+const STORE_KEYS = ["ideal_tours","ideal_findings","ideal_sigs","ideal_templates","ideal_areas","ideal_units","ideal_od_state","ideal_houses","ideal_track_tmpl"];
 const Store = {
   db:null, cache:{}, mode:"idb", warned:false,
   open(){
@@ -223,6 +223,19 @@ function mergeCloudFindings(cloud,local){
     return Object.assign({},cf,{photos:photos,photoCount:Math.max(photos.length,cf.photoCount||0)});
   });
 }
+// Execution tracking (houses) follows the same rule: no photos in the cloud, local photos kept on pull.
+function housesForCloud(list){
+  return (list||[]).map(function(h){return Object.assign({},h,{items:(h.items||[]).map(function(it){return Object.assign({},it,{photos:[],photoCount:photoCountOf(it)});})});});
+}
+function mergeCloudHouses(cloud,local){
+  var byId={};(local||[]).forEach(function(h){(h.items||[]).forEach(function(it){byId[it.id]=it;});});
+  return (cloud||[]).map(function(h){
+    return Object.assign({},h,{items:(h.items||[]).map(function(ci){
+      var li=byId[ci.id],photos=(li&&li.photos&&li.photos.length)?li.photos:(ci.photos||[]);
+      return Object.assign({},ci,{photos:photos,photoCount:Math.max(photos.length,ci.photoCount||0)});
+    })});
+  });
+}
 
 // ── App updates ───────────────────────────────────────────
 // The installed app picks up a new version by itself on the next open with reception
@@ -312,10 +325,19 @@ function buildReport(tour,findings,sigs){
     +'</div></body></html>';
 }
 
-function printReport(tour,findings,sigs){
+// Opens the report in a new window and prints it once its photos have loaded (at most ~8 s).
+function printHtml(html){
   var w=window.open("","_blank");
-  if(w){w.document.write(buildReport(tour,findings,sigs));w.document.close();setTimeout(function(){w.print();},800);}
+  if(!w){alert("אפשר גישה לחלונות קופצים");return;}
+  w.document.write(html);w.document.close();
+  var t0=Date.now();
+  (function wait(){
+    var imgs=Array.prototype.slice.call(w.document.images||[]);
+    if(imgs.every(function(i){return i.complete;})||Date.now()-t0>8000)setTimeout(function(){w.print();},300);
+    else setTimeout(wait,250);
+  })();
 }
+function printReport(tour,findings,sigs){printHtml(buildReport(tour,findings,sigs));}
 
 // ── Share report as a PDF file ────────────────────────────
 // Builds a real A4 PDF on the phone (html2canvas renders the report as it looks on
@@ -342,9 +364,10 @@ function pdfFileName(tour){
 // so a finding is not cut between pages unless it is taller than a page.
 function pdfPageBreaks(container,pageH){
   var top0=container.getBoundingClientRect().top, total=container.scrollHeight;
-  var blocks=Array.prototype.map.call(container.children,function(el){var r=el.getBoundingClientRect();return {t:r.top-top0,b:r.bottom-top0};});
+  var blocks=Array.prototype.map.call(container.children,function(el){var r=el.getBoundingClientRect();return {t:r.top-top0,b:r.bottom-top0,pb:el.hasAttribute("data-pb")};});
   var pages=[],start=0;
   blocks.forEach(function(bl){
+    if(bl.pb&&bl.t>start){pages.push([start,bl.t]);start=bl.t;}   // forced new page (next house)
     if(bl.b-start>pageH&&bl.t>start){pages.push([start,bl.t]);start=bl.t;}
     while(bl.b-start>pageH){pages.push([start,start+pageH]);start+=pageH;}
   });
@@ -364,8 +387,11 @@ function pdfOverlay(){
   };
 }
 function buildReportPdf(tour,findings,sigs,onProgress){
+  return buildHtmlPdf(buildReport(tour,findings,sigs),pdfFileName(tour),onProgress);
+}
+function buildHtmlPdf(html,fileName,onProgress){
   return Promise.all([loadScriptOnce("libs/html2canvas.min.js"),loadScriptOnce("libs/jspdf.umd.min.js")]).then(function(){
-    var doc=new DOMParser().parseFromString(buildReport(tour,findings,sigs),"text/html");
+    var doc=new DOMParser().parseFromString(html,"text/html");
     // Rendered at A4 width behind the app (z-index -1, covered by the overlay). It must not sit
     // inside a clipped/zero-size box: html2canvas draws only what is visible within its parents.
     var holder=document.createElement("div");
@@ -398,7 +424,7 @@ function buildReportPdf(tour,findings,sigs,onProgress){
       });
       return chain.then(function(){
         holder.remove();
-        return new File([pdf.output("blob")],pdfFileName(tour),{type:"application/pdf"});
+        return new File([pdf.output("blob")],fileName,{type:"application/pdf"});
       },function(err){holder.remove();throw err;});
     });
   });
@@ -409,8 +435,12 @@ function downloadFile(file){
   setTimeout(function(){URL.revokeObjectURL(u);},60000);
 }
 function shareReport(tour,findings,sigs){
+  sharePdf(function(p){return buildReportPdf(tour,findings,sigs,p);},function(){printReport(tour,findings,sigs);});
+}
+// makeFile(onProgress) -> Promise<File>; onPrint() is the fallback when the PDF can't be built.
+function sharePdf(makeFile,onPrint){
   var ov=pdfOverlay();
-  buildReportPdf(tour,findings,sigs,function(i,n){ov.status("⏳","מכין PDF...","עמוד "+i+" מתוך "+n);}).then(function(file){
+  makeFile(function(i,n){ov.status("⏳","מכין PDF...","עמוד "+i+" מתוך "+n);}).then(function(file){
     var kb=Math.max(1,Math.round(file.size/1024));
     var canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));
     ov.status("📄","הדוח מוכן",file.name+" • "+(kb>1024?(kb/1024).toFixed(1)+" MB":kb+" KB"));
@@ -428,8 +458,76 @@ function shareReport(tour,findings,sigs){
   }).catch(function(err){
     console.error("[IDEAL] PDF failed",err);
     ov.status("⚠️","לא הצלחתי ליצור PDF",String(err&&err.message||err).slice(0,120));
-    ov.buttons([{l:"🖨️ הדפס / שמור PDF דרך הדפדפן",primary:true,f:function(){ov.close();printReport(tour,findings,sigs);}},{l:"סגור",f:function(){ov.close();}}]);
+    ov.buttons([{l:"🖨️ הדפס / שמור PDF דרך הדפדפן",primary:true,f:function(){ov.close();onPrint();}},{l:"סגור",f:function(){ov.close();}}]);
   });
+}
+
+// ── Execution tracking (מעקב ביצוע) – data and report ─────
+// Per house (בית / מגרש): a list of works, each marked done with the check date, who is
+// responsible, notes and photos. Reports can be printed or shared at any time, for one
+// house or for several houses together (each house on its own page).
+const TRACK_TMPL = [
+  {description:"בדיקות עומק לכלונסאות",location:""},
+  {description:"קבלת אישור קונס' ויועץ קרקע לבדיקות סוניות",location:""},
+  {description:"בדיקת מידות ודיאגונלים",location:""},
+  {description:"בדיקת נקודות אינסטלציה לפני הרצפה",location:""},
+  {description:"בדיקת ברזל קורות ורצפה ואישור קונסטרוקטור לפני יציקה",location:""},
+  {description:"בדיקת גובה ופינות בגמר יציקת רצפה",location:"רצפה"},
+  {description:"בדיקת ניצבות הקירות",location:"קירות"},
+  {description:"בדיקת מידות פתחים והתאמה לתוכניות",location:"קירות חוץ"},
+  {description:"ביצוע הכנות חשמל, בדיקת פתחים בגג והתאמה לתוכניות",location:"גג"},
+  {description:"בדיקת ברזל ואישור קונסטרוקטור ליציקה",location:"גג"},
+  {description:"אישור קונס' על השלד",location:"שלד"},
+  {description:"קבלת פריסות וחיפויים מאושרים ע\"י דייר",location:""}
+];
+function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
+function fmtDay(iso){var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||"");return m?m[3]+"/"+m[2]+"/"+m[1]:(iso||"");}
+function newTrackItem(t){return {id:gid(),description:(t&&t.description)||"",location:(t&&t.location)||"",done:false,checkDate:"",responsible:"",notes:"",photos:[]};}
+function houseProgress(h){var it=h.items||[];return {done:it.filter(function(x){return x.done;}).length,total:it.length};}
+function houseTitle(h){return (h.name||"ללא שם");}
+
+var TRACK_PHOTO_H=110;   // photo height in the tracking table, px at A4 width 794px
+function trackHouseHtml(h,first){
+  var pr=houseProgress(h);
+  var cols=[{l:"מיקום",w:92},{l:"תיאור",w:0},{l:"סטטוס",w:62},{l:"באחריות",w:78},{l:"תמונה",w:170},{l:"תאריך",w:76},{l:"הערות",w:96}];
+  function row(cells,head,i){
+    return '<div style="display:flex;align-items:stretch;border:1px solid #bcd4f0;border-top:'+(head?'1px solid #1565c0':'none')+';page-break-inside:avoid;break-inside:avoid;'+(head?'background:#1565c0;color:#fff;font-weight:700;font-size:12px;':(i%2?'background:#f5f9ff;':'background:#fff;'))+'">'
+      +cells.map(function(c,k){var w=cols[k].w;return '<div style="'+(w?'width:'+w+'px;flex:none;':'flex:1;min-width:0;')+'padding:7px 6px;'+(k<cols.length-1?'border-left:1px solid '+(head?'#4f86d0':'#d6e4f5')+';':'')+'text-align:center;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px;word-break:break-word">'+c+'</div>';}).join("")
+      +'</div>';
+  }
+  var info=[["שם הפרויקט",h.project],["בית / מגרש",h.name],["כתובת האתר",h.address],["קבלן",h.contractor],["תאריך עריכת הדוח",fmtDay(odDay())],["נוכחים",h.attendees]]
+    .filter(function(x,i){return i===4||i===5||x[1];})
+    .map(function(x){return '<div style="margin:2px 0"><b>'+x[0]+':</b> '+esc(x[1]||"")+'</div>';}).join("");
+  var head='<div'+(first?'':' data-pb="1"')+' style="'+(first?'':'page-break-before:always;break-before:page;')+'display:flex;align-items:flex-start;gap:16px;padding-bottom:10px;margin-bottom:10px;border-bottom:2px solid #1565c0">'
+    +'<img src="data:image/png;base64,'+LOGO+'" style="max-height:50px"/>'
+    +'<div style="flex:1"><h1 style="color:#1565c0;font-size:19px;margin:0 0 6px">דוח פיקוח באתר – מעקב ביצוע</h1>'
+    +'<div style="font-size:12px;color:#1e3a5f;line-height:1.5">'+info+'</div></div>'
+    +'<div style="background:#e8f1fb;border:1px solid #bcd4f0;border-radius:8px;padding:8px 12px;text-align:center;white-space:nowrap"><div style="font-size:19px;font-weight:900;color:#059669">'+pr.done+' / '+pr.total+'</div><div style="font-size:11px">בוצעו</div></div>'
+    +'</div>';
+  var rows=(h.items||[]).map(function(it,i){
+    var ph=(it.photos||[]).map(function(p){return '<img src="'+p+'" style="height:'+TRACK_PHOTO_H+'px;width:auto;max-width:100%;border-radius:4px;border:1px solid #bcd4f0;display:block"/>';}).join("");
+    if(!ph&&it.photoCount>0)ph='<span style="color:#6b7280;font-size:10px">📷 '+it.photoCount+' במכשיר אחר</span>';
+    var st=it.done?'<span style="color:#059669;font-weight:700">בוצע</span>':'<span style="color:#dc2626">לא בוצע</span>';
+    return row([esc(it.location||h.name||""),'<span style="text-align:right;width:100%">'+esc(it.description)+'</span>',st,esc(it.responsible),ph,it.checkDate?fmtDay(it.checkDate):"",esc(it.notes)],false,i);
+  });
+  return head+row(cols.map(function(c){return c.l;}),true)+rows.join("");
+}
+function buildTrackReport(houses){
+  var title=houses.length===1?"מעקב ביצוע "+houseTitle(houses[0]):"מעקב ביצוע – "+houses.length+" בתים";
+  return '<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"><title>'+esc(title)+'</title>'
+    +'<style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;direction:rtl;color:#1e3a5f;margin:0;padding:20px;background:#fff;font-size:12px}@media print{body{padding:0}@page{margin:1cm}}</style>'
+    +'</head><body>'+houses.map(function(h,i){return trackHouseHtml(h,i===0);}).join("")+'</body></html>';
+}
+function trackPdfName(houses){
+  var clean=function(x){return String(x||"").replace(/[\\/:*?"<>|\n\r]+/g," ").trim();};
+  var projs=houses.map(function(h){return clean(h.project);}).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
+  var parts=["מעקב ביצוע",projs.length===1?projs[0]:"",houses.length===1?clean(houses[0].name):houses.length+" בתים",fmtDay(odDay()).replace(/\//g,"-")].filter(Boolean);
+  return parts.join(" - ").slice(0,120)+".pdf";
+}
+function printTrack(houses){if(houses.length)printHtml(buildTrackReport(houses));}
+function shareTrack(houses){
+  if(!houses.length)return;
+  sharePdf(function(p){return buildHtmlPdf(buildTrackReport(houses),trackPdfName(houses),p);},function(){printTrack(houses);});
 }
 
 // ── Confirm Dialog ─────────────────────────────────────────
@@ -587,7 +685,15 @@ var OD={
         o.photoFiles=(paths[f.id]||[]);o.photoCount=photoCountOf(f);
         return o;
       }),
-      sigs:d.sigs,templates:d.templates,extraAreas:d.extraAreas,extraUnits:d.extraUnits};
+      sigs:d.sigs,templates:d.templates,extraAreas:d.extraAreas,extraUnits:d.extraUnits,
+      houses:(d.houses||[]).map(function(h){
+        return Object.assign({},h,{items:(h.items||[]).map(function(it){
+          var o=Object.assign({},it);delete o.photos;
+          o.photoFiles=(paths[it.id]||[]);o.photoCount=photoCountOf(it);
+          return o;
+        })});
+      }),
+      trackTmpl:d.trackTmpl};
   },
   errText(err){
     var c=err&&err.odCode||"";
@@ -626,6 +732,22 @@ var OD={
           });
         });
       });
+      // execution tracking photos: IDEAL פיקוח/תמונות/מעקב ביצוע - <project> - <house>/<NN - work - id>.jpg
+      (d.houses||[]).forEach(function(h){
+        var folder=OD_ROOT+"/תמונות/"+odName("מעקב ביצוע - "+(h.project||"ללא פרויקט")+" - "+(h.name||""),90);
+        (h.items||[]).forEach(function(it,n){
+          (it.photos||[]).forEach(function(ph,k){
+            p=p.then(function(){return odHash(odPhotoData(ph));}).then(function(hh){
+              var path=st.photos[hh];
+              if(!path){
+                path=folder+"/"+odName(String(n+1).padStart(2,"0")+" - "+it.description,50)+" - "+hh.slice(0,8)+".jpg";
+                jobs.push({h:hh,path:path,data:ph});
+              }
+              (paths[it.id]=paths[it.id]||[])[k]=path;
+            });
+          });
+        });
+      });
       return p;
     }).then(function(){
       var total=jobs.length,p=Promise.resolve();
@@ -639,14 +761,14 @@ var OD={
       return p;
     }).then(function(){
       var data=self.buildBackup(d,paths),body=JSON.stringify(data);
-      var empty=d.tours.length===0&&d.findings.length===0;
+      var empty=d.tours.length===0&&d.findings.length===0&&!(d.houses||[]).length;
       return odHash(body).then(function(h){
         if(empty)return "empty";                                   // never overwrite a backup with an empty phone
         if(h===st.backupHash&&st.backupDay===odDay()&&!opts.manual)return "same";
         // First backup from this phone: don't overwrite a bigger backup (e.g. new phone, data not restored yet)
         var check=st.backupAt||opts.force?Promise.resolve(null):self.fetchBackup(tok);
         return check.then(function(remote){
-          if(remote&&((remote.findings||[]).length>d.findings.length||(remote.tours||[]).length>d.tours.length)){
+          if(remote&&((remote.findings||[]).length>d.findings.length||(remote.tours||[]).length>d.tours.length||(remote.houses||[]).length>(d.houses||[]).length)){
             self.set({conflict:{tours:(remote.tours||[]).length,findings:(remote.findings||[]).length,at:remote.createdAt}});
             return "conflict";
           }
@@ -680,6 +802,7 @@ var OD={
       if(!b)return null;
       if(confirmFn&&!confirmFn(b))return "cancel";
       var list=[];b.findings.forEach(function(f){(f.photoFiles||[]).forEach(function(p){if(p)list.push(p);});});
+      (b.houses||[]).forEach(function(h){(h.items||[]).forEach(function(it){(it.photoFiles||[]).forEach(function(p){if(p)list.push(p);});});});
       var got={},p=Promise.resolve();
       list.forEach(function(path,i){
         p=p.then(function(){
@@ -697,8 +820,17 @@ var OD={
           if(ph.length<(f.photoCount||0))o.photoCount=f.photoCount;else delete o.photoCount;
           return o;
         });
+        // backups made before execution tracking existed have no "houses": leave the phone's houses as they are
+        var houses=b.houses?b.houses.map(function(h){
+          return Object.assign({},h,{items:(h.items||[]).map(function(it){
+            var o=Object.assign({},it),ph=(it.photoFiles||[]).map(function(x){return got[x];}).filter(Boolean);
+            delete o.photoFiles;o.photos=ph;
+            if(ph.length<(it.photoCount||0))o.photoCount=it.photoCount;else delete o.photoCount;
+            return o;
+          })});
+        }):undefined;
         st.backupAt=b.createdAt;self.saveState(st);self.set({conflict:null});
-        return {data:{tours:b.tours||[],findings:findings,sigs:b.sigs||{},templates:b.templates,extraAreas:b.extraAreas||[],extraUnits:b.extraUnits||[]},createdAt:b.createdAt,missing:missing,photos:list.length};
+        return {data:{tours:b.tours||[],findings:findings,sigs:b.sigs||{},templates:b.templates,extraAreas:b.extraAreas||[],extraUnits:b.extraUnits||[],houses:houses,trackTmpl:b.trackTmpl},createdAt:b.createdAt,missing:missing,photos:list.length};
       });
     });
   },
@@ -765,7 +897,7 @@ function OdPanel(props){
         e("button",{onClick:function(){props.onFb(!props.fbShow);},style:{...BS,padding:"7px 11px",fontSize:"12px"}},props.fbHidden?"הצג":"הסתר")
       ),
       e("div",{style:{fontSize:"11px",color:"#4a7aaa",lineHeight:"1.6"}},
-        "מה נשמר: כל התמונות, ואחרי כל שינוי קובץ גיבוי של כל הנתונים (סיורים, ממצאים, חתימות, תבניות), בתיקייה \"IDEAL פיקוח\" ב-OneDrive שלך. ",
+        "מה נשמר: כל התמונות, ואחרי כל שינוי קובץ גיבוי של כל הנתונים (סיורים, ממצאים, מעקב ביצוע, חתימות, תבניות), בתיקייה \"IDEAL פיקוח\" ב-OneDrive שלך. ",
         "שום דבר לא נמחק מ-OneDrive, גם אם מוחקים במכשיר. התמונות נשארות גם בטלפון."
       )
     )
@@ -1168,6 +1300,254 @@ function OvAlert(props){
   );
 }
 
+// ── Execution tracking (מעקב ביצוע) – screens ──────────────
+// Text field that saves when you leave it (not on every letter: the house holds its photos,
+// so saving on each key press would rewrite all of them).
+function LazyField(props){
+  var [v,setV]=useState(props.value||"");
+  var focused=useRef(false);
+  useEffect(function(){if(!focused.current)setV(props.value||"");},[props.value]);
+  var st=Object.assign({},IS,props.style||{});
+  var common={value:v,placeholder:props.placeholder||"",
+    onFocus:function(){focused.current=true;},
+    onChange:function(ev){setV(ev.target.value);},
+    onBlur:function(){focused.current=false;if(v!==(props.value||""))props.onCommit(v);}};
+  return props.multiline
+    ?e("textarea",Object.assign({rows:props.rows||2},common,{style:Object.assign(st,{resize:"vertical"})}))
+    :e("input",Object.assign({},common,{style:st}));
+}
+function Chip(props){return e("span",{style:Object.assign({background:"#e8f1fb",color:"#4a7aaa",borderRadius:"20px",padding:"2px 9px",fontSize:"12px",whiteSpace:"nowrap"},props.style||{})},props.children);}
+function ProgressBar(props){
+  var pct=props.total?Math.round(100*props.done/props.total):0;
+  return e("div",{style:{display:"flex",alignItems:"center",gap:"8px"}},
+    e("div",{style:{flex:1,height:"8px",background:"#e0edf8",borderRadius:"8px",overflow:"hidden"}},
+      e("div",{style:{width:pct+"%",height:"100%",background:pct===100?"#22c55e":"#1565c0",borderRadius:"8px"}})),
+    e("div",{style:{fontSize:"12px",color:"#4a7aaa",whiteSpace:"nowrap"}},props.done+" / "+props.total+" בוצעו")
+  );
+}
+
+// One work line in a house
+function TrackItemRow(props){
+  var it=props.item;
+  var [open,setOpen]=useState(false);
+  var [del,setDel]=useState(false);
+  var n=(it.photos||[]).length;
+  function toggle(ev){
+    ev.stopPropagation();
+    var d=!it.done;
+    // marking done fills today's date if no check date was entered
+    props.onUpd({done:d,checkDate:d&&!it.checkDate?odDay():it.checkDate});
+  }
+  return e("div",{style:{background:"#fff",border:"1px solid "+(it.done?"#86efac":"#bcd4f0"),borderRight:"4px solid "+(it.done?"#22c55e":"#cbd5e1"),borderRadius:"10px",marginBottom:"8px",overflow:"hidden"}},
+    del&&e(Confirm,{msg:"למחוק את העבודה: "+it.description.slice(0,30)+"?",onOk:function(){setDel(false);props.onDel();},onCancel:function(){setDel(false);}}),
+    e("div",{onClick:function(){setOpen(!open);},style:{display:"flex",gap:"10px",alignItems:"center",padding:"11px",cursor:"pointer"}},
+      e("button",{onClick:toggle,"aria-label":it.done?"סמן כלא בוצע":"סמן כבוצע",style:{width:"36px",height:"36px",flexShrink:0,borderRadius:"9px",border:"2px solid "+(it.done?"#22c55e":"#94a3b8"),background:it.done?"#22c55e":"#fff",color:"#fff",fontSize:"21px",fontWeight:"900",cursor:"pointer",padding:0,lineHeight:"32px",fontFamily:"inherit"}},it.done?"✓":""),
+      e("div",{style:{flex:1,minWidth:0}},
+        e("div",{style:{fontWeight:"600",fontSize:"14px",color:"#1e3a5f",lineHeight:"1.35"}},it.description||"(ללא תיאור)"),
+        e("div",{style:{display:"flex",gap:"5px",flexWrap:"wrap",marginTop:"5px"}},
+          e(Chip,{style:it.done?{background:"#dcfce7",color:"#059669"}:{background:"#fef2f2",color:"#dc2626"}},it.done?"בוצע":"לא בוצע"),
+          it.location&&e(Chip,{style:{background:"#ede9fe",color:"#7c3aed"}},it.location),
+          it.checkDate&&e(Chip,null,"📅 "+fmtDay(it.checkDate)),
+          it.responsible&&e(Chip,null,"👤 "+it.responsible),
+          (n>0||it.photoCount>0)&&e(Chip,null,"📷 "+(n||it.photoCount)),
+          it.notes&&e(Chip,null,"📝")
+        )
+      ),
+      e("span",{style:{color:"#7fafd6",fontSize:"14px"}},open?"▲":"▼")
+    ),
+    open&&e("div",{style:{borderTop:"1px solid #e0edf8",padding:"12px",background:"#f8faff"}},
+      e("span",{style:LS},"תיאור העבודה"),
+      e(LazyField,{value:it.description,multiline:true,onCommit:function(v){props.onUpd({description:v});}}),
+      e("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"8px",marginTop:"8px"}},
+        e("div",null,e("span",{style:LS},"תאריך הבדיקה"),e("input",{type:"date",value:it.checkDate||"",onChange:function(ev){props.onUpd({checkDate:ev.target.value});},style:IS})),
+        e("div",null,e("span",{style:LS},"מיקום"),e(LazyField,{value:it.location,placeholder:"למשל: רצפה, גג",onCommit:function(v){props.onUpd({location:v});}})),
+        e("div",{style:{gridColumn:"span 2"}},e("span",{style:LS},"באחריות"),e(LazyField,{value:it.responsible,placeholder:"שם / גורם",onCommit:function(v){props.onUpd({responsible:v});}})),
+        e("div",{style:{gridColumn:"span 2"}},e("span",{style:LS},"הערות"),e(LazyField,{value:it.notes,multiline:true,onCommit:function(v){props.onUpd({notes:v});}}))
+      ),
+      n>0&&e("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",marginTop:"10px"}},
+        it.photos.map(function(p,i){return e("div",{key:i,style:{position:"relative"}},
+          e("img",{src:p,onClick:function(){window.open(p,"_blank");},style:{width:"72px",height:"72px",objectFit:"cover",borderRadius:"8px",border:"1px solid #bcd4f0",cursor:"pointer"}}),
+          e("button",{onClick:function(){props.onUpd({photos:it.photos.filter(function(_,j){return j!==i;})});},"aria-label":"מחק תמונה",style:{position:"absolute",top:"-6px",right:"-6px",background:"#ef4444",color:"#fff",border:"none",borderRadius:"50%",width:"20px",height:"20px",fontSize:"12px",cursor:"pointer",lineHeight:"20px",textAlign:"center",padding:"0"}},"✕")
+        );})
+      ),
+      !n&&it.photoCount>0&&e("div",{style:{fontSize:"12px",color:"#6b7280",marginTop:"8px"}},"📷 "+it.photoCount+" תמונות שמורות במכשיר אחר"),
+      e(PhotoBtns,{onAdd:function(imgs){props.onUpd({photos:(it.photos||[]).concat(imgs)});}}),
+      e("button",{onClick:function(){setDel(true);},style:{...BD,width:"100%",marginTop:"10px",padding:"9px",fontSize:"13px"}},"🗑 מחק עבודה")
+    )
+  );
+}
+
+// One house: details, progress, works, print/share
+function HouseView(props){
+  var h=props.house;
+  var [edit,setEdit]=useState(false);
+  var [filter,setFilter]=useState("הכל");
+  var [adding,setAdding]=useState(false);
+  var [nd,setNd]=useState({description:"",location:""});
+  var [delC,setDelC]=useState(false);
+  var pr=houseProgress(h);
+  var items=(h.items||[]).filter(function(it){return filter==="הכל"||(filter==="בוצע"?it.done:!it.done);});
+  var have={};(h.items||[]).forEach(function(it){have[String(it.description).trim()]=true;});
+  var missing=(props.trackTmpl||[]).filter(function(t){return !have[String(t.description).trim()];});
+  function field(label,key,ph){return e("div",{style:{marginBottom:"8px"}},e("span",{style:LS},label),e(LazyField,{value:h[key],placeholder:ph,onCommit:function(v){var p={};p[key]=v;props.onUpdHouse(p);}}));}
+  return e("div",null,
+    delC&&e(Confirm,{msg:"למחוק את "+houseTitle(h)+" ואת כל המעקב שלו?",onOk:function(){setDelC(false);props.onDelHouse();},onCancel:function(){setDelC(false);}}),
+    e("button",{onClick:props.onBack,style:{...BS,padding:"8px 13px",fontSize:"13px",marginBottom:"11px"}},"→ כל הבתים"),
+    e("div",{style:{background:"#fff",border:"1px solid #7fafd6",borderRadius:"13px",padding:"15px",marginBottom:"13px",boxShadow:"0 2px 8px rgba(21,101,192,.07)"}},
+      e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:"8px"}},
+        e("div",{style:{minWidth:0}},
+          e("div",{style:{fontWeight:"900",fontSize:"18px"}},houseTitle(h)),
+          h.project&&e("div",{style:{color:"#4a7aaa",fontSize:"13px"}},h.project),
+          e("div",{style:{color:"#7fafd6",fontSize:"12px",marginTop:"3px"}},[h.address,h.contractor?"קבלן: "+h.contractor:""].filter(Boolean).join(" • "))
+        ),
+        e("button",{onClick:function(){setEdit(!edit);},style:{...BS,padding:"7px 11px",fontSize:"12px",whiteSpace:"nowrap"}},edit?"✓ סגור":"✏️ פרטים")
+      ),
+      edit&&e("div",{style:{marginTop:"11px"}},
+        field("שם הבית / מגרש","name","מגרש 200"),
+        field("שם הפרויקט","project",""),
+        field("כתובת האתר","address",""),
+        field("קבלן","contractor",""),
+        field("נוכחים (יופיע בדוח)","attendees","")
+      ),
+      e("div",{style:{marginTop:"11px"}},e(ProgressBar,{done:pr.done,total:pr.total})),
+      e("div",{style:{display:"flex",gap:"8px",marginTop:"12px"}},
+        e("button",{onClick:props.onPrint,style:{...BP,flex:1,padding:"12px",fontSize:"14px"}},"🖨️ הדפס / PDF"),
+        e("button",{onClick:props.onShare,style:{...BS,flex:1,padding:"12px",fontSize:"14px"}},"📤 שתף PDF")
+      )
+    ),
+    e("div",{style:{display:"flex",gap:"6px",marginBottom:"10px"}},
+      ["הכל","לא בוצע","בוצע"].map(function(s){return e("button",{key:s,onClick:function(){setFilter(s);},style:{background:filter===s?"#1565c0":"#fff",color:filter===s?"#fff":"#4a7aaa",border:"1px solid "+(filter===s?"#1565c0":"#bcd4f0"),borderRadius:"8px",padding:"6px 13px",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},s);})
+    ),
+    items.length===0&&e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"24px 0",fontSize:"14px"}},(h.items||[]).length?"אין עבודות בסינון הזה":"אין עבודות עדיין"),
+    items.map(function(it){return e(TrackItemRow,{key:it.id,item:it,onUpd:function(p){props.onUpdItem(it.id,p);},onDel:function(){props.onDelItem(it.id);}});}),
+    !adding
+      ?e("button",{onClick:function(){setAdding(true);},style:{...BP,width:"100%",marginTop:"6px",padding:"13px",fontSize:"15px"}},"+ הוסף עבודה")
+      :e("div",{style:{background:"#e8f1fb",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"13px",marginTop:"6px"}},
+          e("div",{style:{fontWeight:"700",marginBottom:"8px"}},"עבודה חדשה"),
+          e("textarea",{value:nd.description,onChange:function(ev){setNd(Object.assign({},nd,{description:ev.target.value}));},placeholder:"תיאור העבודה *",rows:2,style:{...IS,resize:"vertical"}}),
+          e("input",{value:nd.location,onChange:function(ev){setNd(Object.assign({},nd,{location:ev.target.value}));},placeholder:"מיקום (לא חובה)",style:{...IS,marginTop:"8px"}}),
+          e("div",{style:{display:"flex",gap:"8px",marginTop:"10px"}},
+            e("button",{onClick:function(){if(!nd.description.trim())return;props.onAddItems([newTrackItem({description:nd.description.trim(),location:nd.location.trim()})]);setNd({description:"",location:""});setAdding(false);},style:{...BP,flex:1,padding:"11px"}},"הוסף"),
+            e("button",{onClick:function(){setAdding(false);},style:{...BS,flex:1,padding:"11px"}},"ביטול")
+          )
+        ),
+    missing.length>0&&e("button",{onClick:function(){props.onAddItems(missing.map(newTrackItem));},style:{...BS,width:"100%",marginTop:"8px",fontSize:"13px"}},"+ הוסף "+missing.length+" עבודות חסרות מהרשימה הקבועה"),
+    e("button",{onClick:function(){setDelC(true);},style:{...BD,width:"100%",marginTop:"18px",fontSize:"13px"}},"🗑 מחק את הבית")
+  );
+}
+
+// Edit the standard list of works that every new house starts with
+function TrackTmplMgr(props){
+  var [list,setList]=useState(function(){return (props.list||[]).map(function(t){return {description:t.description,location:t.location||""};});});
+  function upd(i,k,v){setList(list.map(function(t,j){if(j!==i)return t;var n=Object.assign({},t);n[k]=v;return n;}));}
+  function move(i,d){var j=i+d;if(j<0||j>=list.length)return;var n=list.slice();var x=n[i];n[i]=n[j];n[j]=x;setList(n);}
+  return e("div",{style:{position:"fixed",inset:0,background:"rgba(0,0,0,.4)",zIndex:300,display:"flex",alignItems:"center",justifyContent:"center",padding:"12px"},onClick:props.onClose},
+    e("div",{style:{background:"#f0f7ff",borderRadius:"16px",padding:"16px",width:"100%",maxWidth:"560px",maxHeight:"90vh",overflowY:"auto"},onClick:function(ev){ev.stopPropagation();}},
+      e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"6px"}},
+        e("div",{style:{fontWeight:"900",fontSize:"16px"}},"רשימת עבודות קבועה"),
+        e("button",{onClick:props.onClose,style:{background:"none",border:"none",color:"#7fafd6",fontSize:"22px",cursor:"pointer"}},"✕")
+      ),
+      e("div",{style:{fontSize:"12px",color:"#4a7aaa",marginBottom:"12px"}},"כל בית חדש מתחיל עם הרשימה הזאת. בתים קיימים לא משתנים."),
+      list.map(function(t,i){
+        return e("div",{key:i,style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"10px",padding:"9px",marginBottom:"7px"}},
+          e("div",{style:{display:"flex",gap:"6px",alignItems:"center"}},
+            e("span",{style:{fontSize:"12px",color:"#7fafd6",width:"18px",textAlign:"center"}},i+1),
+            e("input",{value:t.description,onChange:function(ev){upd(i,"description",ev.target.value);},placeholder:"תיאור העבודה",style:{...IS,flex:1,padding:"8px 10px",fontSize:"14px"}})
+          ),
+          e("div",{style:{display:"flex",gap:"6px",marginTop:"6px",alignItems:"center"}},
+            e("input",{value:t.location,onChange:function(ev){upd(i,"location",ev.target.value);},placeholder:"מיקום (לא חובה)",style:{...IS,flex:1,padding:"7px 10px",fontSize:"13px"}}),
+            e("button",{onClick:function(){move(i,-1);},"aria-label":"למעלה",style:{...BS,padding:"6px 9px",fontSize:"12px"}},"▲"),
+            e("button",{onClick:function(){move(i,1);},"aria-label":"למטה",style:{...BS,padding:"6px 9px",fontSize:"12px"}},"▼"),
+            e("button",{onClick:function(){setList(list.filter(function(_,j){return j!==i;}));},"aria-label":"מחק",style:{...BD,padding:"6px 9px",fontSize:"12px"}},"🗑")
+          )
+        );
+      }),
+      e("button",{onClick:function(){setList(list.concat([{description:"",location:""}]));},style:{...BS,width:"100%",marginBottom:"10px"}},"+ הוסף שורה"),
+      e("div",{style:{display:"flex",gap:"8px"}},
+        e("button",{onClick:function(){props.onSave(list.filter(function(t){return t.description.trim();}).map(function(t){return {description:t.description.trim(),location:t.location.trim()};}));props.onClose();},style:{...BP,flex:2,padding:"11px"}},"שמור"),
+        e("button",{onClick:function(){if(window.confirm("להחזיר את רשימת ברירת המחדל (12 עבודות)?"))setList(TRACK_TMPL.map(function(t){return Object.assign({},t);}));},style:{...BS,flex:1,padding:"11px",fontSize:"12px"}},"ברירת מחדל")
+      )
+    )
+  );
+}
+
+// List of houses: add houses, filter by project, choose several for one report
+function TrackList(props){
+  var houses=props.houses;
+  var [showNew,setShowNew]=useState(houses.length===0);
+  var [nh,setNh]=useState({project:"",names:"",address:"",contractor:""});
+  var [proj,setProj]=useState("הכל");
+  var [sel,setSel]=useState([]);
+  var projects=houses.map(function(h){return h.project||"";}).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
+  var shown=houses.filter(function(h){return proj==="הכל"||(h.project||"")===proj;});
+  var chosen=houses.filter(function(h){return sel.indexOf(h.id)!==-1;});
+  var allShownSel=shown.length>0&&shown.every(function(h){return sel.indexOf(h.id)!==-1;});
+  function toggle(id){setSel(sel.indexOf(id)===-1?sel.concat([id]):sel.filter(function(x){return x!==id;}));}
+  function create(){
+    // several houses at once: "מגרש 200, מגרש 201" (comma or new line)
+    var names=nh.names.split(/[,\n،]+/).map(function(x){return x.trim();}).filter(Boolean);
+    if(!names.length)return;
+    props.onAddHouses(names.map(function(n){return {project:nh.project.trim(),name:n,address:nh.address.trim(),contractor:nh.contractor.trim()};}));
+    setNh({project:nh.project,names:"",address:nh.address,contractor:nh.contractor});
+    setShowNew(false);
+    if(nh.project.trim())setProj(nh.project.trim());
+  }
+  return e("div",{style:{paddingBottom:chosen.length?"70px":0}},
+    e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"4px"}},
+      e("div",{style:{fontSize:"21px",fontWeight:"900"}},"מעקב ביצוע"),
+      e("button",{onClick:props.onEditTmpl,style:{...BS,padding:"7px 11px",fontSize:"12px"}},"⚙️ רשימת עבודות")
+    ),
+    e("div",{style:{color:"#7fafd6",fontSize:"12px",marginBottom:"13px"}},"רשימת עבודות לכל בית • סמן בוצע, תאריך ותמונה • הדפס או שתף בכל רגע"),
+    !showNew
+      ?e("button",{onClick:function(){setShowNew(true);},style:{...BP,width:"100%",marginBottom:"13px",padding:"13px",fontSize:"15px"}},"+ בית חדש")
+      :e("div",{style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"13px",padding:"15px",marginBottom:"13px"}},
+          e("div",{style:{fontWeight:"700",marginBottom:"10px",fontSize:"15px"}},"בית חדש"),
+          e("input",{value:nh.project,list:"track-projects",onChange:function(ev){setNh(Object.assign({},nh,{project:ev.target.value}));},placeholder:"שם הפרויקט (למשל: שכונת הכרם – קיבוץ ארז)",style:IS}),
+          e("datalist",{id:"track-projects"},projects.map(function(p){return e("option",{key:p,value:p});})),
+          e("textarea",{value:nh.names,onChange:function(ev){setNh(Object.assign({},nh,{names:ev.target.value}));},placeholder:"שם הבית / מגרש * (כמה בתים בבת אחת: מגרש 200, מגרש 201)",rows:2,style:{...IS,marginTop:"9px",resize:"vertical"}}),
+          e("input",{value:nh.address,onChange:function(ev){setNh(Object.assign({},nh,{address:ev.target.value}));},placeholder:"כתובת האתר",style:{...IS,marginTop:"9px"}}),
+          e("input",{value:nh.contractor,onChange:function(ev){setNh(Object.assign({},nh,{contractor:ev.target.value}));},placeholder:"קבלן",style:{...IS,marginTop:"9px"}}),
+          e("div",{style:{fontSize:"11px",color:"#7fafd6",marginTop:"7px"}},"כל בית מתחיל עם רשימת העבודות הקבועה ("+props.tmplCount+" עבודות)."),
+          e("div",{style:{display:"flex",gap:"8px",marginTop:"11px"}},
+            e("button",{onClick:create,style:{...BP,flex:2,padding:"12px"}},"צור"),
+            houses.length>0&&e("button",{onClick:function(){setShowNew(false);},style:{...BS,flex:1,padding:"12px"}},"ביטול")
+          )
+        ),
+    projects.length>1&&e("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",marginBottom:"11px"}},
+      ["הכל"].concat(projects).map(function(p){return e("button",{key:p,onClick:function(){setProj(p);},style:{background:proj===p?"#1565c0":"#fff",color:proj===p?"#fff":"#4a7aaa",border:"1px solid "+(proj===p?"#1565c0":"#bcd4f0"),borderRadius:"8px",padding:"6px 12px",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},p);})
+    ),
+    shown.length>0&&e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"8px",fontSize:"13px",color:"#4a7aaa"}},
+      e("span",null,shown.length+" בתים • סמן בתים כדי להדפיס או לשתף כמה יחד"),
+      e("button",{onClick:function(){var ids=shown.map(function(h){return h.id;});setSel(allShownSel?sel.filter(function(x){return ids.indexOf(x)===-1;}):sel.concat(ids.filter(function(x){return sel.indexOf(x)===-1;})));},style:{...BS,padding:"5px 10px",fontSize:"12px"}},allShownSel?"נקה בחירה":"בחר הכל")
+    ),
+    shown.map(function(h){
+      var pr=houseProgress(h),on=sel.indexOf(h.id)!==-1;
+      return e("div",{key:h.id,style:{background:"#fff",border:"1px solid "+(on?"#1565c0":"#bcd4f0"),borderRadius:"12px",marginBottom:"9px",display:"flex",alignItems:"stretch",overflow:"hidden",boxShadow:"0 2px 8px rgba(21,101,192,.04)"}},
+        e("button",{onClick:function(){toggle(h.id);},"aria-label":on?"בטל בחירה":"בחר לדוח",style:{width:"52px",flexShrink:0,background:on?"#e8f1fb":"#fafcff",border:"none",borderLeft:"1px solid #e0edf8",cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",padding:0}},
+          e("span",{style:{width:"24px",height:"24px",borderRadius:"6px",border:"2px solid "+(on?"#1565c0":"#94a3b8"),background:on?"#1565c0":"#fff",color:"#fff",fontSize:"16px",fontWeight:"900",lineHeight:"20px",textAlign:"center",display:"inline-block"}},on?"✓":"")
+        ),
+        e("div",{onClick:function(){props.onOpen(h.id);},style:{flex:1,minWidth:0,padding:"12px 13px",cursor:"pointer"}},
+          e("div",{style:{display:"flex",justifyContent:"space-between",gap:"8px"}},
+            e("div",{style:{fontWeight:"800",fontSize:"15px"}},houseTitle(h)),
+            e("span",{style:{color:"#7fafd6"}},"◀")
+          ),
+          h.project&&e("div",{style:{fontSize:"12px",color:"#7fafd6",marginBottom:"6px"}},h.project),
+          e(ProgressBar,{done:pr.done,total:pr.total})
+        )
+      );
+    }),
+    houses.length===0&&!showNew&&e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"30px 0"}},"אין בתים עדיין"),
+    chosen.length>0&&e("div",{style:{position:"fixed",bottom:"68px",right:0,left:0,zIndex:110,display:"flex",justifyContent:"center",padding:"0 10px"}},
+      e("div",{style:{background:"#1565c0",color:"#fff",borderRadius:"14px",padding:"9px 10px",display:"flex",alignItems:"center",gap:"8px",width:"100%",maxWidth:"700px",boxShadow:"0 4px 16px rgba(21,101,192,.35)"}},
+        e("div",{style:{flex:1,fontWeight:"700",fontSize:"13px",paddingRight:"4px"}},chosen.length+" נבחרו"),
+        e("button",{onClick:function(){props.onPrint(chosen);},style:{background:"#fff",color:"#1565c0",border:"none",borderRadius:"9px",padding:"9px 12px",fontWeight:"700",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"🖨️ הדפס"),
+        e("button",{onClick:function(){props.onShare(chosen);},style:{background:"#fff",color:"#1565c0",border:"none",borderRadius:"9px",padding:"9px 12px",fontWeight:"700",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"📤 שתף PDF"),
+        e("button",{onClick:function(){setSel([]);},"aria-label":"נקה בחירה",style:{background:"transparent",color:"#fff",border:"1px solid rgba(255,255,255,.5)",borderRadius:"9px",padding:"8px 10px",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"✕")
+      )
+    )
+  );
+}
+
 // ── Main App ───────────────────────────────────────────────
 function App(){
   var [view,setView]=useState("dashboard");
@@ -1185,6 +1565,10 @@ function App(){
   var [templates,setTemplates]=useState(function(){return lsGet("ideal_templates",TMPLS);});
   var [extraAreas,setExtraAreas]=useState(function(){return lsGet("ideal_areas",[]);});
   var [extraUnits,setExtraUnits]=useState(function(){return lsGet("ideal_units",[]);});
+  var [houses,setHousesRaw]=useState(function(){return lsGet("ideal_houses",[]);});
+  var [trackTmpl,setTrackTmplRaw]=useState(function(){return lsGet("ideal_track_tmpl",TRACK_TMPL);});
+  var [openHouse,setOpenHouse]=useState(null);
+  var [showTrackTmpl,setShowTrackTmpl]=useState(false);
   var [activeTour,setActiveTour]=useState(null);
   var [newF,setNewF]=useState(emptyF());
   var [showForm,setShowForm]=useState(false);
@@ -1241,6 +1625,11 @@ function App(){
   var templatesRef=useRef(templates);
   var extraAreasRef=useRef(extraAreas);
   var extraUnitsRef=useRef(extraUnits);
+  var housesRef=useRef(houses);
+  var trackTmplRef=useRef(trackTmpl);
+  // houses are saved right away (like tours and findings), not only after the next render
+  function setHouses(next){housesRef.current=next;lsSet("ideal_houses",next);setHousesRaw(next);}
+  function setTrackTmpl(next){trackTmplRef.current=next;lsSet("ideal_track_tmpl",next);setTrackTmplRaw(next);}
 
   useEffect(function(){lsSet("ideal_tours",tours);toursRef.current=tours;},[tours]);
   useEffect(function(){lsSet("ideal_findings",findings);findingsRef.current=findings;},[findings]);
@@ -1250,7 +1639,7 @@ function App(){
 
   // ── OneDrive automatic backup ──
   var odTimer=useRef(null);
-  function odData(){return {tours:toursRef.current,findings:findingsRef.current,sigs:sigsRef.current,templates:templatesRef.current,extraAreas:extraAreasRef.current,extraUnits:extraUnitsRef.current};}
+  function odData(){return {tours:toursRef.current,findings:findingsRef.current,sigs:sigsRef.current,templates:templatesRef.current,extraAreas:extraAreasRef.current,extraUnits:extraUnitsRef.current,houses:housesRef.current,trackTmpl:trackTmplRef.current};}
   function odKick(ms){clearTimeout(odTimer.current);odTimer.current=setTimeout(function(){
     if(OD.account)OD.sync(odData);
     else if(OD.cfg()&&OD.st.phase==="offline"&&navigator.onLine){OD.ready=null;OD.init().then(function(ok){if(ok)OD.sync(odData);});}  // app opened without reception
@@ -1265,7 +1654,7 @@ function App(){
     return function(){OD.listeners=OD.listeners.filter(function(l){return l!==setOd;});clearInterval(iv);document.removeEventListener("visibilitychange",onVis);window.removeEventListener("online",onOnline);};
   },[]);
   // after every change: back up about 15 seconds later (changes in a row are batched)
-  useEffect(function(){odKick(15000);},[tours,findings,sigs,templates,extraAreas,extraUnits]);
+  useEffect(function(){odKick(15000);},[tours,findings,sigs,templates,extraAreas,extraUnits,houses,trackTmpl]);
   function odRestore(){
     setShowOd(false);
     var curT=toursRef.current.length,curF=findingsRef.current.length;
@@ -1283,6 +1672,8 @@ function App(){
       if(d.templates){setTemplates(d.templates);templatesRef.current=d.templates;}
       setExtraAreas(d.extraAreas);extraAreasRef.current=d.extraAreas;
       setExtraUnits(d.extraUnits);extraUnitsRef.current=d.extraUnits;
+      if(d.houses){setHouses(d.houses);setOpenHouse(null);}
+      if(d.trackTmpl)setTrackTmpl(d.trackTmpl);
       OD.set({phase:"ok",msg:"",lastAt:r.createdAt});
       alert("✓ שוחזרו "+d.tours.length+" סיורים ו-"+d.findings.length+" ממצאים"+(r.photos?" עם "+(r.photos-r.missing)+" תמונות":"")+"."+(r.missing?"\n⚠️ "+r.missing+" תמונות לא נמצאו ב-OneDrive.":""));
     }).catch(function(err){
@@ -1339,6 +1730,8 @@ function App(){
       templates:safeTemplates,
       extraAreas:safeAreas,
       extraUnits:safeUnits,
+      houses:housesForCloud(lsGet("ideal_houses",[])),
+      trackTmpl:lsGet("ideal_track_tmpl",TRACK_TMPL),
       updatedAt:new Date().toISOString()
     };
     // Firestore allows at most 1 MiB per document; refuse clearly instead of failing obscurely.
@@ -1374,6 +1767,8 @@ function App(){
         if(d.templates){setTemplates(d.templates);templatesRef.current=d.templates;lsSet("ideal_templates",d.templates);}
         if(d.extraAreas){setExtraAreas(d.extraAreas);extraAreasRef.current=d.extraAreas;lsSet("ideal_areas",d.extraAreas);}
         if(d.extraUnits){setExtraUnits(d.extraUnits);extraUnitsRef.current=d.extraUnits;lsSet("ideal_units",d.extraUnits);}
+        if(d.houses){setHouses(mergeCloudHouses(d.houses,lsGet("ideal_houses",[])));setOpenHouse(null);}
+        if(d.trackTmpl)setTrackTmpl(d.trackTmpl);
         setSyncSt("synced");setTimeout(function(){setSyncSt("idle");},3000);
       }else{pushToCloud();}
     }).catch(function(err){
@@ -1442,13 +1837,28 @@ function App(){
   function addExtraArea(a){if(AREAS.indexOf(a)===-1&&extraAreas.indexOf(a)===-1)setExtraAreas(function(p){return p.concat([a]);});}
   function addExtraUnit(u){if(ULOCS.indexOf(u)===-1&&extraUnits.indexOf(u)===-1)setExtraUnits(function(p){return p.concat([u]);});}
 
+  // ── Execution tracking actions ──
+  function addHouses(list){
+    var made=list.map(function(x){return Object.assign({id:gid(),attendees:"",createdAt:new Date().toISOString(),items:trackTmplRef.current.map(newTrackItem)},x);});
+    setHouses(housesRef.current.concat(made));
+    if(made.length===1)setOpenHouse(made[0].id);
+  }
+  function updHouse(id,patch){setHouses(housesRef.current.map(function(h){return h.id===id?Object.assign({},h,patch):h;}));}
+  function delHouse(id){setHouses(housesRef.current.filter(function(h){return h.id!==id;}));setOpenHouse(null);}
+  function updTrackItem(hid,iid,patch){setHouses(housesRef.current.map(function(h){return h.id!==hid?h:Object.assign({},h,{items:h.items.map(function(it){return it.id===iid?Object.assign({},it,patch):it;})});}));}
+  function addTrackItems(hid,items){setHouses(housesRef.current.map(function(h){return h.id!==hid?h:Object.assign({},h,{items:(h.items||[]).concat(items)});}));}
+  function delTrackItem(hid,iid){setHouses(housesRef.current.map(function(h){return h.id!==hid?h:Object.assign({},h,{items:h.items.filter(function(it){return it.id!==iid;})});}));}
+  // read the latest houses at the moment of printing (a field just left may have saved a moment ago)
+  function freshHouses(list){var ids=list.map(function(h){return h.id;});return housesRef.current.filter(function(h){return ids.indexOf(h.id)!==-1;});}
+
   var od=findings.filter(function(f){return f.status!=="סגור"&&overdue(f.deadline);}).length;
   var filtered=findings.filter(function(f){if(filterSt!=="הכל"&&f.status!==filterSt)return false;if(filterSev!=="הכל"&&f.severity!==filterSev)return false;return true;});
   var stats={total:findings.length,open:findings.filter(function(f){return f.status==="פתוח";}).length,crit:findings.filter(function(f){return f.severity==="קריטי";}).length,tours:tours.length};
   var actTours=tours.filter(function(t){return t.status==="active";});
 
   // Nav
-  var navItems=[{id:"dashboard",l:"בקרה",ic:"📊"},{id:"tour",l:"סיור",ic:"👷"},{id:"findings",l:"ממצאים",ic:"📋"},{id:"report",l:"דוחות",ic:"📄"}];
+  var navItems=[{id:"dashboard",l:"בקרה",ic:"📊"},{id:"tour",l:"סיור",ic:"👷"},{id:"track",l:"מעקב",ic:"✅"},{id:"findings",l:"ממצאים",ic:"📋"},{id:"report",l:"דוחות",ic:"📄"}];
+  function goView(id){if(id==="track"&&view==="track")setOpenHouse(null);setView(id);window.scrollTo(0,0);}
 
   // Shared form renderer
   function renderForm(tourId,f,setF,onSave,onCancel){
@@ -1470,6 +1880,7 @@ function App(){
   return e("div",{style:{fontFamily:"Heebo, Arial, sans-serif",direction:"rtl",minHeight:"100vh",background:"#e8f3fc",color:"#1e3a5f"}},
     showPicker&&e(TmplPicker,{templates:templates,onSelect:function(t){var set=pickerTarget.current||setNewF;set(function(f){return Object.assign({},f,{description:t.description,severity:t.severity,area:t.area});});if(set===setNewF)setShowForm(true);pickerTarget.current=null;},onManage:function(){setShowMgr(true);},onClose:function(){setShowPicker(false);}}),
     showOd&&e(OdPanel,{od:odSt,fbHidden:fbHidden,fbShow:fbShow,onFb:toggleFb,onClose:function(){setShowOd(false);},onRestore:odRestore,onOpenFolder:odOpenFolder}),
+    showTrackTmpl&&e(TrackTmplMgr,{list:trackTmpl,onSave:setTrackTmpl,onClose:function(){setShowTrackTmpl(false);}}),
     showMgr&&e(TmplMgr,{templates:templates,extraAreas:extraAreas,onUpdate:setTemplates,onClose:function(){setShowMgr(false);}}),
     delTourC&&e(Confirm,{msg:'למחוק סיור '+delTourC.name+' וכל ממצאיו?',onOk:function(){delTourFn(delTourC.id);setDelTourC(null);},onCancel:function(){setDelTourC(null);}}),
 
@@ -1483,7 +1894,7 @@ function App(){
       ),
       od>0&&e("div",{style:{background:"#fef2f2",border:"1px solid #fca5a5",borderRadius:"20px",padding:"2px 10px",fontSize:"12px",color:"#dc2626"}},"⏰ "+od),
       e("div",{className:"topnav",style:{marginRight:"auto",display:"flex",gap:"2px"}},
-        navItems.map(function(v){return e("button",{key:v.id,onClick:function(){setView(v.id);},style:{background:view===v.id?"#1565c0":"transparent",color:view===v.id?"#fff":"#4a7aaa",border:"none",borderRadius:"8px",padding:"5px 10px",fontSize:"13px",fontWeight:view===v.id?"700":"400",cursor:"pointer",fontFamily:"inherit"}},v.l);})
+        navItems.map(function(v){return e("button",{key:v.id,onClick:function(){goView(v.id);},style:{background:view===v.id?"#1565c0":"transparent",color:view===v.id?"#fff":"#4a7aaa",border:"none",borderRadius:"8px",padding:"5px 10px",fontSize:"13px",fontWeight:view===v.id?"700":"400",cursor:"pointer",fontFamily:"inherit"}},v.l);})
       )
     ),
 
@@ -1620,7 +2031,12 @@ function App(){
                   e("div",{style:{background:"#e8f1fb",border:"1px solid #7fafd6",borderRadius:"20px",padding:"3px 11px",fontSize:"12px",color:"#1565c0"}},activeTour.findings.length+" ממצאים")
                 ),
                 e(SigSection,{tourId:activeTour.id,sigs:sigs,setSigs:setSigs}),
-                e("button",{onClick:endTour,style:{...BS,marginTop:"11px",width:"100%",fontSize:"14px"}},"✓ סיים סיור")
+                // print or share at any point, the tour stays open
+                e("div",{style:{display:"flex",gap:"8px",marginTop:"11px"}},
+                  e("button",{onClick:function(){printReport(activeTour,findingsRef.current,sigsRef.current);},style:{...BS,flex:1,fontSize:"13px",padding:"11px"}},"🖨️ הדפס / PDF"),
+                  e("button",{onClick:function(){shareReport(activeTour,findingsRef.current,sigsRef.current);},style:{...BS,flex:1,fontSize:"13px",padding:"11px"}},"📤 שתף PDF")
+                ),
+                e("button",{onClick:endTour,style:{...BS,marginTop:"8px",width:"100%",fontSize:"14px"}},"✓ סיים סיור")
               ),
               findings.filter(function(f){return f.tourId===activeTour.id;}).map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
               !showForm
@@ -1631,6 +2047,26 @@ function App(){
                 :renderForm(activeTour.id,newF,setNewF,function(){addFinding(activeTour.id,newF,function(){setNewF(emptyF());setShowForm(false);});},function(){setShowForm(false);})
             )
       ),
+
+      // EXECUTION TRACKING
+      view==="track"&&(function(){
+        var h=openHouse&&houses.find(function(x){return x.id===openHouse;});
+        if(h)return e(HouseView,{key:h.id,house:h,trackTmpl:trackTmpl,
+          onBack:function(){setOpenHouse(null);},
+          onUpdHouse:function(p){updHouse(h.id,p);},
+          onUpdItem:function(iid,p){updTrackItem(h.id,iid,p);},
+          onAddItems:function(items){addTrackItems(h.id,items);},
+          onDelItem:function(iid){delTrackItem(h.id,iid);},
+          onDelHouse:function(){delHouse(h.id);},
+          onPrint:function(){printTrack(freshHouses([h]));},
+          onShare:function(){shareTrack(freshHouses([h]));}});
+        return e(TrackList,{houses:houses,tmplCount:trackTmpl.length,
+          onOpen:function(id){setOpenHouse(id);window.scrollTo(0,0);},
+          onAddHouses:addHouses,
+          onEditTmpl:function(){setShowTrackTmpl(true);},
+          onPrint:function(list){printTrack(freshHouses(list));},
+          onShare:function(list){shareTrack(freshHouses(list));}});
+      })(),
 
       // FINDINGS
       view==="findings"&&e("div",null,
@@ -1697,7 +2133,7 @@ function App(){
 
     // Bottom nav
     e("div",{style:{position:"fixed",bottom:0,right:0,left:0,background:"#fff",borderTop:"2px solid #bcd4f0",display:"flex",zIndex:100,boxShadow:"0 -2px 10px rgba(21,101,192,.07)"}},
-      navItems.map(function(v){return e("button",{key:v.id,onClick:function(){setView(v.id);},style:{flex:1,background:"transparent",border:"none",padding:"9px 0 13px",cursor:"pointer",fontFamily:"inherit",color:view===v.id?"#1565c0":"#9ca3af",fontWeight:view===v.id?"700":"400",borderTop:view===v.id?"3px solid #1565c0":"3px solid transparent"}},
+      navItems.map(function(v){return e("button",{key:v.id,onClick:function(){goView(v.id);},style:{flex:1,background:"transparent",border:"none",padding:"9px 0 13px",cursor:"pointer",fontFamily:"inherit",color:view===v.id?"#1565c0":"#9ca3af",fontWeight:view===v.id?"700":"400",borderTop:view===v.id?"3px solid #1565c0":"3px solid transparent"}},
         e("div",{style:{fontSize:"21px"}},v.ic),
         e("div",{style:{fontSize:"11px",marginTop:"2px"}},v.l)
       );})
