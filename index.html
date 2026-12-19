@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.19-3"/>
+<meta name="app-version" content="2026.12.19-4"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -22,8 +22,6 @@ window.addEventListener("appinstalled",function(){window.__installPrompt=null;wi
 if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").then(function(reg){window.__swReg=reg;}).catch(function(err){console.warn("[IDEAL] SW registration failed",err);});});}
 </script>
 <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;700;900&display=swap" rel="stylesheet"/>
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
 html,body,#root{background:#e8f3fc;color:#1e3a5f;font-family:'Heebo',Arial,sans-serif;direction:rtl;min-height:100vh;}
@@ -60,7 +58,6 @@ const STATS = ["פתוח","בטיפול","סגור"];
 const FLOORS = ["מרתף","קרקע","1","2","3","4","5","6","7","8","9","10"];
 const ULOCS = ["סלון","מטבח","חדר שינה","חדר אמבטיה","שירותים","מרפסת","כניסה","מסדרון","חדר עבודה","מחסן","חצר פרטית"];
 const LOGO = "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";
-const FB = {apiKey:"AIzaSyDBrdjZ9uh-ysMc6iLl08v4vL3Y3Dn5ueg",authDomain:"ideal-pikuach.firebaseapp.com",projectId:"ideal-pikuach",storageBucket:"ideal-pikuach.firebasestorage.app",messagingSenderId:"451732362683",appId:"1:451732362683:web:2b3084efc7fefee4a2e09e"};
 const TMPLS = [
   {id:"t1",icon:"💧",title:"רטיבות / נזילה",description:"נמצאה רטיבות / נזילה באזור",severity:"גבוה",area:"כללי"},
   {id:"t2",icon:"⚡",title:"חשיפת חיווט",description:"חיווט חשמלי חשוף ללא הגנה",severity:"קריטי",area:"חשמל"},
@@ -121,7 +118,7 @@ const Store = {
     console.error("[IDEAL] save failed:",err);
     if(this.warned)return;
     this.warned=true;
-    alert("⚠️ השמירה במכשיר נכשלה – ייתכן שהזיכרון מלא.\nהנתונים האחרונים לא נשמרו. מומלץ לשלוח לענן ⬆️ או להדפיס דוח לפני סגירת האפליקציה.");
+    alert("⚠️ השמירה במכשיר נכשלה – ייתכן שהזיכרון מלא.\nהנתונים האחרונים לא נשמרו. מומלץ ללחוץ \"גבה עכשיו\" (OneDrive) או להדפיס דוח לפני סגירת האפליקציה.");
     setTimeout(function(){Store.warned=false;},60000);
   },
   set(k,v){
@@ -208,34 +205,8 @@ function compressFindings(list){
   }));
 }
 
-// ── Cloud sync: photos stay on the device ─────────────────
-const CLOUD_MAX_BYTES = 1000000; // Firestore document limit is 1 MiB; keep a margin
+// Number of photos of a finding or work (photos on this phone, or the count kept in a backup)
 function photoCountOf(f){return (f.photos&&f.photos.length)||f.photoCount||0;}
-function findingsForCloud(list){
-  return (list||[]).map(function(f){return Object.assign({},f,{photos:[],photoCount:photoCountOf(f)});});
-}
-// Cloud findings replace local ones, but photos saved on this device are kept.
-function mergeCloudFindings(cloud,local){
-  var byId={};(local||[]).forEach(function(f){byId[f.id]=f;});
-  return (cloud||[]).map(function(cf){
-    var lf=byId[cf.id];
-    var photos=(lf&&lf.photos&&lf.photos.length)?lf.photos:(cf.photos||[]);
-    return Object.assign({},cf,{photos:photos,photoCount:Math.max(photos.length,cf.photoCount||0)});
-  });
-}
-// Execution tracking (houses) follows the same rule: no photos in the cloud, local photos kept on pull.
-function housesForCloud(list){
-  return (list||[]).map(function(h){return Object.assign({},h,{items:(h.items||[]).map(function(it){return Object.assign({},it,{photos:[],photoCount:photoCountOf(it)});})});});
-}
-function mergeCloudHouses(cloud,local){
-  var byId={};(local||[]).forEach(function(h){(h.items||[]).forEach(function(it){byId[it.id]=it;});});
-  return (cloud||[]).map(function(h){
-    return Object.assign({},h,{items:(h.items||[]).map(function(ci){
-      var li=byId[ci.id],photos=(li&&li.photos&&li.photos.length)?li.photos:(ci.photos||[]);
-      return Object.assign({},ci,{photos:photos,photoCount:Math.max(photos.length,ci.photoCount||0)});
-    })});
-  });
-}
 
 // ── App updates ───────────────────────────────────────────
 // The installed app picks up a new version by itself on the next open with reception
@@ -278,16 +249,13 @@ const BP = {background:"#1565c0",color:"#fff",border:"none",borderRadius:"10px",
 const BS = {background:"#e8f1fb",color:"#1565c0",border:"1px solid #bcd4f0",borderRadius:"10px",padding:"12px 16px",fontSize:"14px",cursor:"pointer",fontFamily:"inherit"};
 const BD = {background:"#fef2f2",color:"#dc2626",border:"1px solid #fca5a5",borderRadius:"10px",padding:"12px 16px",fontSize:"14px",cursor:"pointer",fontFamily:"inherit"};
 
-// ── Firebase ───────────────────────────────────────────────
-function getDB(){
-  try{ if(!window._fb) window._fb=firebase.initializeApp(FB); return firebase.firestore(window._fb); }
-  catch(err){ try{return firebase.firestore();}catch{return null;} }
-}
-
 // ── Report ─────────────────────────────────────────────────
 var REPORT_PHOTO_H=250;   // photo height in the report, px at A4 width 794px (~66 mm)
-function buildReport(tour,findings,sigs){
-  var tf=findings.filter(function(f){return f.tourId===tour.id;});
+// opts (all optional): list = these findings instead of the tour's, title, headLine (HTML),
+// noSigs = no signature lines, showTour = show each finding's tour name
+function buildReport(tour,findings,sigs,opts){
+  opts=opts||{};
+  var tf=opts.list||findings.filter(function(f){return f.tourId===tour.id;});
   var si=sigs[tour.id+"_inspector"]||"",sc=sigs[tour.id+"_contractor"]||"",sr=sigs[tour.id+"_resident"]||"";
   var rows=tf.map(function(f,i){
     var col=SEVC[f.severity]||"#aaa";
@@ -300,6 +268,7 @@ function buildReport(tour,findings,sigs){
       +'<span style="background:#e8f1fb;color:#1565c0;border-radius:10px;padding:1px 7px;font-size:10px;margin-left:4px">'+f.area+'</span>'
       +(f.floor?'<span style="background:#e8f1fb;color:#1565c0;border-radius:10px;padding:1px 7px;font-size:10px;margin-left:4px">קומה '+f.floor+'</span>':"")
       +(f.unitLoc?'<span style="background:#ede9fe;color:#7c3aed;border-radius:10px;padding:1px 7px;font-size:10px;margin-left:4px">'+f.unitLoc+'</span>':"")
+      +(opts.showTour&&f.tourName?'<span style="background:#e0f2fe;color:#0369a1;border-radius:10px;padding:1px 7px;font-size:10px;margin-left:4px">'+esc(f.tourName)+'</span>':"")
       +'<span style="background:#e8f1fb;color:#1565c0;border-radius:10px;padding:1px 7px;font-size:10px;margin-left:4px">'+f.status+'</span><br/>'
       +'<span style="color:#4a7aaa;font-size:11px">'+(f.responsible?"👤 "+f.responsible+" ":"")+(f.deadline?"📅 "+f.deadline:"")+'</span>'
       +(!photos&&f.photoCount>0?'<div style="color:#6b7280;font-size:11px;margin-top:4px">📷 '+f.photoCount+' תמונות שמורות במכשיר אחר</div>':"")
@@ -307,22 +276,23 @@ function buildReport(tour,findings,sigs){
   }).join("");
   var stats=SEV.map(function(s){var c=tf.filter(function(f){return f.severity===s;}).length;return c?'<div style="background:#e8f1fb;border-radius:8px;padding:8px 14px;text-align:center;border:1px solid #bcd4f0"><div style="font-size:19px;font-weight:900;color:'+SEVC[s]+'">'+c+'</div><div>'+s+'</div></div>':"";}).join("");
   var closed=tf.filter(function(f){return f.status==="סגור";}).length;
-  return '<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"><title>דוח '+tour.name+'</title>'
+  var out='<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="UTF-8"><title>'+(opts.title||"דוח "+tour.name)+'</title>'
     +'<style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;direction:rtl;color:#1e3a5f;margin:0;padding:20px;background:#fff;font-size:13px}@media print{body{padding:10px}@page{margin:1cm}}</style>'
     +'</head><body>'
     +'<div style="display:flex;align-items:center;gap:16px;margin-bottom:16px;padding-bottom:14px;border-bottom:2px solid #1565c0">'
     +'<img src="data:image/png;base64,'+LOGO+'" style="max-height:50px"/>'
-    +'<div><h1 style="color:#1565c0;font-size:19px;margin:0 0 3px">דוח סיור פיקוח</h1>'
-    +'<div style="color:#4a7aaa;font-size:11px"><b>פרויקט:</b> '+(tour.project||"—")+' | <b>סיור:</b> '+tour.name+' | <b>מפקח:</b> '+(tour.inspector||"—")+(tour.contractor?' | <b>קבלן:</b> '+tour.contractor:"")
-    +' | <b>תאריך:</b> '+tour.date+' '+tour.time+'</div></div></div>'
+    +'<div><h1 style="color:#1565c0;font-size:19px;margin:0 0 3px">'+(opts.title||"דוח סיור פיקוח")+'</h1>'
+    +'<div style="color:#4a7aaa;font-size:11px">'+(opts.headLine||('<b>פרויקט:</b> '+(tour.project||"—")+' | <b>סיור:</b> '+tour.name+' | <b>מפקח:</b> '+(tour.inspector||"—")+(tour.contractor?' | <b>קבלן:</b> '+tour.contractor:"")
+    +' | <b>תאריך:</b> '+tour.date+' '+tour.time))+'</div></div></div>'
     +'<div style="display:flex;gap:10px;margin:14px 0;flex-wrap:wrap"><div style="background:#e8f1fb;border-radius:8px;padding:8px 14px;text-align:center;border:1px solid #bcd4f0"><div style="font-size:19px;font-weight:900">'+tf.length+'</div><div>סה"כ</div></div>'
     +stats+'<div style="background:#e8f1fb;border-radius:8px;padding:8px 14px;text-align:center;border:1px solid #bcd4f0"><div style="font-size:19px;font-weight:900;color:#059669">'+closed+'</div><div>סגורים</div></div></div>'
     +'<hr style="border:none;border-top:1px solid #bcd4f0;margin:10px 0"/>'+rows
-    +'<div style="display:flex;gap:16px;margin-top:26px;padding-top:14px;border-top:2px solid #bcd4f0;flex-wrap:wrap">'
+    +'<!--sigs--><div style="display:flex;gap:16px;margin-top:26px;padding-top:14px;border-top:2px solid #bcd4f0;flex-wrap:wrap">'
     +'<div style="flex:1;min-width:120px;text-align:center">'+(si?'<img src="'+si+'" style="width:180px;height:60px;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block;background:#fff"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">מפקח</div></div>'
     +'<div style="flex:1;min-width:120px;text-align:center">'+(sc?'<img src="'+sc+'" style="width:180px;height:60px;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block;background:#fff"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">קבלן</div></div>'
     +'<div style="flex:1;min-width:120px;text-align:center">'+(sr?'<img src="'+sr+'" style="width:180px;height:60px;border:1px solid #bcd4f0;border-radius:6px;margin:0 auto 4px;display:block;background:#fff"/>':"<div style='border-bottom:1px solid #7fafd6;height:55px;margin-bottom:4px'></div>")+'<div style="font-size:11px;color:#4a7aaa;font-weight:700">דייר</div></div>'
-    +'</div></body></html>';
+    +'</div><!--/sigs--></body></html>';
+  return opts.noSigs?out.replace(/<!--sigs-->[\s\S]*<!--\/sigs-->/,""):out;
 }
 
 // Opens the report in a new window and prints it once its photos have loaded (at most ~8 s).
@@ -1019,10 +989,6 @@ function OdPanel(props){
         ),
         e("button",{onClick:save,style:{...BP,width:"100%",marginTop:"12px",opacity:ok?1:.5}},"שמור")
       ),
-      (props.fbHidden||props.fbShow)&&e("div",{id:"fb-toggle",style:{...row,fontSize:"12px",display:"flex",alignItems:"center",gap:"8px"}},
-        e("div",{style:{flex:1}},props.fbHidden?"סנכרון הענן הישן (Firebase) הוסתר, כי הגיבוי ל-OneDrive עובד.":"סנכרון הענן הישן (Firebase) מוצג."),
-        e("button",{onClick:function(){props.onFb(!props.fbShow);},style:{...BS,padding:"7px 11px",fontSize:"12px"}},props.fbHidden?"הצג":"הסתר")
-      ),
       e("div",{style:{fontSize:"11px",color:"#4a7aaa",lineHeight:"1.6"}},
         "מה נשמר: כל התמונות, ואחרי כל שינוי קובץ גיבוי של כל הנתונים (סיורים, ממצאים, מעקב ביצוע, חתימות, תבניות), בתיקייה \"IDEAL פיקוח\" ב-OneDrive שלך. ",
         "שום דבר לא נמחק מ-OneDrive, גם אם מוחקים במכשיר. התמונות נשארות גם בטלפון."
@@ -1196,7 +1162,7 @@ function FindingCard(props){
             ),
             badges
           ),
-          e(StatusBadge,{status:f.status})
+          e("button",{onClick:function(ev){ev.stopPropagation();var i=STATS.indexOf(f.status);props.onStatus(f.id,STATS[(i+1)%STATS.length]);},"aria-label":"שנה סטטוס (עכשיו: "+f.status+")",title:"לחיצה מעבירה לסטטוס הבא",style:{background:"none",border:"none",padding:0,cursor:"pointer",fontFamily:"inherit"}},e(StatusBadge,{status:f.status}))
         )
       ),
       open&&!edit&&e("div",{style:{borderTop:"1px solid #e0edf8",padding:"13px",background:"#f8faff"}},
@@ -1470,6 +1436,21 @@ function upgradeItemsV3(items){
   keyed.sort(function(a,b){return a.r-b.r||a.i-b.i;});
   return keyed.map(function(x){return x.it;});
 }
+// Stages of the standard list (end = index after the stage's last work in TRACK_TMPL)
+const TRACK_STAGES=[{name:"א. הכנה ויסודות",end:8},{name:"ב. שלד",end:14},{name:"ג. מחיצות ומערכות",end:20},{name:"ד. טיח ואיטום",end:25},{name:"ה. גמרים ומסירה",end:37}];
+// Split a house's works into the stages. A work that is not in the standard list goes with the
+// work before it. Returns null when no work of the house is in the standard list.
+function groupByStage(items){
+  var idx={};TRACK_TMPL.forEach(function(t,i){var s=0;while(s<TRACK_STAGES.length-1&&i>=TRACK_STAGES[s].end)s++;idx[trackKey(t.description)]=s;});
+  var known=0,cur=0,buckets=TRACK_STAGES.map(function(st,i){return {stage:i,name:st.name,items:[]};});
+  (items||[]).forEach(function(it){var s=idx[trackKey(it.description)];if(s!==undefined){known++;cur=s;}buckets[cur].items.push(it);});
+  return known?buckets:null;
+}
+function currentStageName(h){
+  var g=groupByStage(h.items);if(!g)return "";
+  var st=g.find(function(b){return b.items.some(function(it){return !it.done;});});
+  return st?st.name:"כל השלבים הושלמו";
+}
 // ── Execution tracking (מעקב ביצוע) – screens ──────────────
 // Text field that saves when you leave it (not on every letter: the house holds its photos,
 // so saving on each key press would rewrite all of them).
@@ -1506,7 +1487,8 @@ function TrackItemRow(props){
     ev.stopPropagation();
     var d=!it.done;
     // marking done fills today's date if no check date was entered
-    props.onUpd({done:d,checkDate:d&&!it.checkDate?odDay():it.checkDate});
+    // ...and the inspector's name as responsible, if none was entered (as in the paper sheet)
+    props.onUpd({done:d,checkDate:d&&!it.checkDate?odDay():it.checkDate,responsible:d&&!it.responsible&&props.defaultResp?props.defaultResp:it.responsible});
   }
   return e("div",{style:{background:"#fff",border:"1px solid "+(it.done?"#86efac":"#bcd4f0"),borderRight:"4px solid "+(it.done?"#22c55e":"#cbd5e1"),borderRadius:"10px",marginBottom:"8px",overflow:"hidden"}},
     del&&e(Confirm,{msg:"למחוק את העבודה: "+it.description.slice(0,30)+"?",onOk:function(){setDel(false);props.onDel();},onCancel:function(){setDel(false);}}),
@@ -1555,7 +1537,11 @@ function HouseView(props){
   var [adding,setAdding]=useState(false);
   var [nd,setNd]=useState({description:"",location:""});
   var [delC,setDelC]=useState(false);
+  var [stOpen,setStOpen]=useState({});   // stage -> open/closed chosen by the user (default: finished stages closed)
   var pr=houseProgress(h);
+  var groups=groupByStage(h.items);
+  function passes(it){return filter==="הכל"||(filter==="בוצע"?it.done:!it.done);}
+  function row(it){return e(TrackItemRow,{key:it.id,item:it,defaultResp:props.defaultResp,onUpd:function(p){props.onUpdItem(it.id,p);},onDel:function(){props.onDelItem(it.id);}});}
   var items=(h.items||[]).filter(function(it){return filter==="הכל"||(filter==="בוצע"?it.done:!it.done);});
   var have={};(h.items||[]).forEach(function(it){have[String(it.description).trim()]=true;});
   var missing=(props.trackTmpl||[]).filter(function(t){return !have[String(t.description).trim()];});
@@ -1589,7 +1575,22 @@ function HouseView(props){
       ["הכל","לא בוצע","בוצע"].map(function(s){return e("button",{key:s,onClick:function(){setFilter(s);},style:{background:filter===s?"#1565c0":"#fff",color:filter===s?"#fff":"#4a7aaa",border:"1px solid "+(filter===s?"#1565c0":"#bcd4f0"),borderRadius:"8px",padding:"6px 13px",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},s);})
     ),
     items.length===0&&e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"24px 0",fontSize:"14px"}},(h.items||[]).length?"אין עבודות בסינון הזה":"אין עבודות עדיין"),
-    items.map(function(it){return e(TrackItemRow,{key:it.id,item:it,onUpd:function(p){props.onUpdItem(it.id,p);},onDel:function(){props.onDelItem(it.id);}});}),
+    groups
+      ?groups.filter(function(g){return g.items.length;}).map(function(g){
+          var done=g.items.filter(function(x){return x.done;}).length,all=g.items.length,full=done===all;
+          var shown=g.items.filter(passes);
+          if(!shown.length&&filter!=="הכל")return null;
+          var isOpen=stOpen[g.stage]!==undefined?stOpen[g.stage]:!full;
+          return e("div",{key:g.stage,style:{marginBottom:"8px"}},
+            e("button",{onClick:function(){var n=Object.assign({},stOpen);n[g.stage]=!isOpen;setStOpen(n);},style:{width:"100%",display:"flex",alignItems:"center",gap:"10px",background:full?"#dcfce7":"#fff",border:"1px solid "+(full?"#86efac":"#bcd4f0"),borderRadius:"10px",padding:"10px 12px",marginBottom:"8px",cursor:"pointer",fontFamily:"inherit",color:"#1e3a5f"}},
+              e("span",{style:{fontWeight:"800",fontSize:"14px",flex:1,textAlign:"right"}},g.name),
+              e("span",{style:{fontSize:"12px",color:full?"#059669":"#4a7aaa",whiteSpace:"nowrap"}},(full?"✓ ":"")+done+" / "+all),
+              e("span",{style:{color:"#7fafd6",fontSize:"13px"}},isOpen?"▲":"▼")
+            ),
+            isOpen&&shown.map(row)
+          );
+        })
+      :items.map(row),
     !adding
       ?e("button",{onClick:function(){setAdding(true);},style:{...BP,width:"100%",marginTop:"6px",padding:"13px",fontSize:"15px"}},"+ הוסף עבודה")
       :e("div",{style:{background:"#e8f1fb",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"13px",marginTop:"6px"}},
@@ -1645,7 +1646,7 @@ function TrackTmplMgr(props){
 function TrackList(props){
   var houses=props.houses;
   var [showNew,setShowNew]=useState(houses.length===0);
-  var [nh,setNh]=useState({project:"",names:"",address:"",contractor:""});
+  var [nh,setNh]=useState({project:props.defaultProject||"",names:"",address:"",contractor:""});
   var [proj,setProj]=useState("הכל");
   var [sel,setSel]=useState([]);
   var projects=houses.map(function(h){return h.project||"";}).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
@@ -1701,7 +1702,8 @@ function TrackList(props){
             e("div",{style:{fontWeight:"800",fontSize:"15px"}},houseTitle(h)),
             e("span",{style:{color:"#7fafd6",fontSize:"20px",lineHeight:"1"}},"‹")
           ),
-          h.project&&e("div",{style:{fontSize:"12px",color:"#7fafd6",marginBottom:"6px"}},h.project),
+          h.project&&e("div",{style:{fontSize:"12px",color:"#7fafd6",marginBottom:"2px"}},h.project),
+          currentStageName(h)&&e("div",{style:{fontSize:"12px",color:"#1565c0",marginBottom:"6px"}},"שלב: "+currentStageName(h)),
           e(ProgressBar,{done:pr.done,total:pr.total})
         )
       );
@@ -1772,8 +1774,16 @@ function App(){
   var [delTourC,setDelTourC]=useState(null);
   var [filterSt,setFilterSt]=useState("הכל");
   var [filterSev,setFilterSev]=useState("הכל");
-  var [nt,setNt]=useState({name:"",inspector:"",project:"",contractor:""});
-  var [syncSt,setSyncSt]=useState("idle");
+  // the inspector's name is remembered from the last tour (used for new tours and as "באחריות" in tracking)
+  var [inspector,setInspectorRaw]=useState(function(){var v="";try{v=localStorage.getItem("ideal_inspector")||"";}catch(e){}if(!v){var t=lsGet("ideal_tours",[]).filter(function(x){return x.inspector;}).pop();v=t?t.inspector:"";}return v;});
+  function setInspector(v){try{localStorage.setItem("ideal_inspector",v);}catch(e){}setInspectorRaw(v);}
+  // current project ("" = all projects): filters the dashboard, findings, reports and tracking
+  var [curProj,setCurProjRaw]=useState(function(){try{return localStorage.getItem("ideal_cur_project")||"";}catch(e){return "";}});
+  function setCurProj(v){try{localStorage.setItem("ideal_cur_project",v);}catch(e){}setCurProjRaw(v);}
+  var [nt,setNt]=useState(function(){return {name:"",inspector:inspector,project:curProj,contractor:""};});
+  var [showNewTour,setShowNewTour]=useState(false);
+  var [filterResp,setFilterResp]=useState("הכל");
+  var camRef=useRef(null);
   var [repAddId,setRepAddId]=useState(null);
   var [repF,setRepF]=useState(emptyF());
   var [canInstall,setCanInstall]=useState(!!window.__installPrompt);
@@ -1781,10 +1791,6 @@ function App(){
   var [justUpdated,setJustUpdated]=useState(false);
   var [odSt,setOd]=useState(OD.st);
   var [showOd,setShowOd]=useState(false);
-  var [fbShow,setFbShow]=useState(function(){try{return localStorage.getItem("ideal_fb_show")==="1";}catch(e){return false;}});
-  // Firebase sync is replaced by OneDrive: its card hides once this phone has a successful OneDrive backup
-  var fbHidden=!fbShow&&!!(odSt.lastAt||(lsGet("ideal_od_state",{}).backupAt));
-  function toggleFb(v){try{localStorage.setItem("ideal_fb_show",v?"1":"0");}catch(e){}setFbShow(v);}
   useEffect(function(){
     // "Updated" confirmation once after a new version starts for the first time
     try{
@@ -1881,102 +1887,15 @@ function App(){
 
   function setSigs(upd){setSigsRaw(function(prev){var n=typeof upd==="function"?upd(prev):upd;lsSet("ideal_sigs",n);sigsRef.current=n;return n;});}
 
-  // Auto-push removed - manual only for safety
-
-  function getDB2(){
-    try{
-      if(!window._fb) window._fb=firebase.initializeApp(FB);
-      var db=firebase.firestore(window._fb);
-      if(!window._fbSettings){
-        window._fbSettings=true;
-        try{
-          // Use long polling to avoid QUIC protocol issues
-          db.settings({experimentalForceLongPolling:true,merge:true});
-        }catch(e){}
-      }
-      return db;
-    }
-    catch(err){try{return firebase.firestore();}catch{return null;}}
-  }
-
-  function pushToCloud(){
-    var db=getDB2();if(!db){setSyncSt("error");return;}
-    // Read from the storage cache (IndexedDB-backed) - same data the app saved
-    var safeTours=lsGet("ideal_tours",[]);
-    var safeFindings=lsGet("ideal_findings",[]);
-    var safeSigs=lsGet("ideal_sigs",{});
-    var safeTemplates=lsGet("ideal_templates",[]);
-    var safeAreas=lsGet("ideal_areas",[]);
-    var safeUnits=lsGet("ideal_units",[]);
-    // Safety check: never push empty data if we have data in memory
-    if(safeFindings.length===0 && findingsRef.current.length>0){
-      safeFindings=findingsRef.current;
-    }
-    if(safeTours.length===0 && toursRef.current.length>0){
-      safeTours=toursRef.current;
-    }
-    var data={
-      tours:safeTours,
-      // Photos stay on this device only: the cloud gets the findings without photos,
-      // plus a photo count so other devices can show that photos exist.
-      findings:findingsForCloud(safeFindings),
-      sigs:safeSigs,
-      templates:safeTemplates,
-      extraAreas:safeAreas,
-      extraUnits:safeUnits,
-      houses:housesForCloud(lsGet("ideal_houses",[])),
-      trackTmpl:lsGet("ideal_track_tmpl",TRACK_TMPL),
-      updatedAt:new Date().toISOString()
-    };
-    // Firestore allows at most 1 MiB per document; refuse clearly instead of failing obscurely.
-    var bytes=new Blob([JSON.stringify(data)]).size;
-    if(bytes>CLOUD_MAX_BYTES){
-      setSyncSt("error_too_large");
-      alert("⚠️ לא נשלח לענן: הנתונים גדולים מדי ("+Math.round(bytes/1024)+" KB מתוך כ-"+Math.round(CLOUD_MAX_BYTES/1024)+" KB).\nהתמונות לא נשלחות לענן, אז המקום נתפס כנראה על ידי חתימות או סיורים ישנים. מחק סיורים ישנים שכבר הודפסו ונסה שוב.");
-      return;
-    }
-    setSyncSt("syncing");
-    db.collection("users").doc("shared").set(data)
-      .then(function(){setSyncSt("synced");setTimeout(function(){setSyncSt("idle");},2000);})
-      .catch(function(err){
-        console.error("[IDEAL] Firebase push error:",err.code, err.message);
-        setSyncSt("error_"+( err.code||"unknown"));
-      });
-  }
-
-  function pullFromCloud(){
-    var db=getDB2();if(!db){setSyncSt("error");return;}
-    setSyncSt("syncing");
-    db.collection("users").doc("shared").get().then(function(doc){
-      if(doc.exists){
-        var d=doc.data();
-        var cn=(d.findings||[]).length,ln=lsGet("ideal_findings",[]).length;
-        if(ln>cn){
-          var ok=window.confirm("בענן יש "+cn+" ממצאים, במכשיר יש "+ln+". משיכה תחליף את הנתונים. להמשיך?");
-          if(!ok){setSyncSt("idle");return;}
-        }
-        if(d.tours){setTours(d.tours);toursRef.current=d.tours;lsSet("ideal_tours",d.tours);}
-        if(d.findings){var mf=mergeCloudFindings(d.findings,lsGet("ideal_findings",[]));setFindings(mf);findingsRef.current=mf;lsSet("ideal_findings",mf);}
-        if(d.sigs){setSigsRaw(d.sigs);sigsRef.current=d.sigs;lsSet("ideal_sigs",d.sigs);}
-        if(d.templates){setTemplates(d.templates);templatesRef.current=d.templates;lsSet("ideal_templates",d.templates);}
-        if(d.extraAreas){setExtraAreas(d.extraAreas);extraAreasRef.current=d.extraAreas;lsSet("ideal_areas",d.extraAreas);}
-        if(d.extraUnits){setExtraUnits(d.extraUnits);extraUnitsRef.current=d.extraUnits;lsSet("ideal_units",d.extraUnits);}
-        if(d.houses){setHouses(mergeCloudHouses(d.houses,lsGet("ideal_houses",[])));setOpenHouse(null);}
-        if(d.trackTmpl)setTrackTmpl(d.trackTmpl);
-        setSyncSt("synced");setTimeout(function(){setSyncSt("idle");},3000);
-      }else{pushToCloud();}
-    }).catch(function(err){
-      console.error("[IDEAL] Firebase pull error:",err.code, err.message);
-      setSyncSt("error");
-    });
-  }
-
   function startTour(){
-    if(!nt.name.trim())return;
-    var t={id:gid(),name:nt.name,inspector:nt.inspector,project:nt.project,contractor:nt.contractor,date:today(),time:nowt(),findings:[],status:"active"};
+    var name=nt.name.trim()||("סיור "+today());   // the name is optional: today's date by default
+    var t={id:gid(),name:name,inspector:nt.inspector.trim(),project:nt.project.trim(),contractor:nt.contractor.trim(),date:today(),time:nowt(),findings:[],status:"active"};
     var newT=toursRef.current.concat([t]);
     setTours(newT);toursRef.current=newT;lsSet("ideal_tours",newT);
-    setActiveTour(t);setNt({name:"",inspector:"",project:"",contractor:""});setView("tour");
+    if(t.inspector)setInspector(t.inspector);
+    if(t.project)setCurProj(t.project);
+    setNewF(emptyF());setShowForm(false);
+    setActiveTour(t);setNt({name:"",inspector:t.inspector,project:t.project,contractor:""});setShowNewTour(false);setView("tour");window.scrollTo(0,0);
   }
   function endTour(){
     if(!activeTour)return;
@@ -1986,9 +1905,10 @@ function App(){
   }
   function resumeTour(t){
     var newT=toursRef.current.map(function(x){return x.id===t.id?Object.assign({},x,{status:"active"}):x;});
+    if(!activeTour||activeTour.id!==t.id){setNewF(emptyF());setShowForm(false);}
     setActiveTour(Object.assign({},t,{status:"active"}));
     setTours(newT);toursRef.current=newT;lsSet("ideal_tours",newT);
-    setView("tour");
+    setView("tour");window.scrollTo(0,0);
   }
   function delTourFn(id){
     var newT=toursRef.current.filter(function(t){return t.id!==id;});
@@ -2035,6 +1955,7 @@ function App(){
   function addHouses(list){
     var made=list.map(function(x){return Object.assign({id:gid(),attendees:"",createdAt:new Date().toISOString(),items:trackTmplRef.current.map(newTrackItem)},x);});
     setHouses(housesRef.current.concat(made));
+    if(curProj&&made[0]&&made[0].project&&made[0].project!==curProj)setCurProj(made[0].project);   // keep the new house in view
     if(made.length===1)setOpenHouse(made[0].id);
   }
   function updHouse(id,patch){setHouses(housesRef.current.map(function(h){return h.id===id?Object.assign({},h,patch):h;}));}
@@ -2045,10 +1966,43 @@ function App(){
   // read the latest houses at the moment of printing (a field just left may have saved a moment ago)
   function freshHouses(list){var ids=list.map(function(h){return h.id;});return housesRef.current.filter(function(h){return ids.indexOf(h.id)!==-1;});}
 
+  // ── Projects: one project is chosen once and everything below follows it
+  var projects=tours.map(function(t){return t.project||"";}).concat(houses.map(function(h){return h.project||"";}))
+    .filter(function(x,i,a){return x&&a.indexOf(x)===i;}).sort(function(a,b){return a.localeCompare(b,"he");});
+  var proj=projects.indexOf(curProj)!==-1?curProj:"";
+  var tourProj={};tours.forEach(function(t){tourProj[t.id]=t.project||"";});
+  function inProj(p){return !proj||(p||"")===proj;}
+  var pTours=tours.filter(function(t){return inProj(t.project);});
+  var pFindings=findings.filter(function(f){return inProj(tourProj[f.tourId]);});
+  var pHouses=houses.filter(function(h){return inProj(h.project);});
+  var contractors=tours.map(function(t){return t.contractor||"";}).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
+  var responsibles=pFindings.map(function(f){return (f.responsible||"").trim();}).filter(function(x,i,a){return x&&a.indexOf(x)===i;}).sort(function(a,b){return a.localeCompare(b,"he");});
+
   var od=findings.filter(function(f){return f.status!=="סגור"&&overdue(f.deadline);}).length;
-  var filtered=findings.filter(function(f){if(filterSt!=="הכל"&&f.status!==filterSt)return false;if(filterSev!=="הכל"&&f.severity!==filterSev)return false;return true;});
-  var stats={total:findings.length,open:findings.filter(function(f){return f.status==="פתוח";}).length,crit:findings.filter(function(f){return f.severity==="קריטי";}).length,tours:tours.length};
-  var actTours=tours.filter(function(t){return t.status==="active";});
+  var filtered=pFindings.filter(function(f){if(filterSt!=="הכל"&&f.status!==filterSt)return false;if(filterSev!=="הכל"&&f.severity!==filterSev)return false;if(filterResp!=="הכל"&&(f.responsible||"").trim()!==filterResp)return false;return true;});
+  var stats={total:pFindings.length,open:pFindings.filter(function(f){return f.status==="פתוח";}).length,crit:pFindings.filter(function(f){return f.severity==="קריטי";}).length,tours:pTours.length};
+  var actTours=pTours.filter(function(t){return t.status==="active";});
+  // the next finding in a tour starts with the area, floor, location, responsible and due date of the last one
+  function carryF(f){return Object.assign(emptyF(),{area:f.area,floor:f.floor,unitLoc:f.unitLoc,responsible:f.responsible,deadline:f.deadline});}
+  // list of findings (e.g. open items of one contractor) as a report
+  function listReportHtml(list){
+    var meta={id:"list",name:"",project:proj||"כל הפרויקטים",inspector:inspector,date:today(),time:nowt()};
+    var head='<b>פרויקט:</b> '+esc(meta.project)+(filterResp!=="הכל"?' | <b>אחראי:</b> '+esc(filterResp):'')+(filterSt!=="הכל"?' | <b>סטטוס:</b> '+esc(filterSt):'')+(filterSev!=="הכל"?' | <b>חומרה:</b> '+esc(filterSev):'')+(inspector?' | <b>מפקח:</b> '+esc(inspector):'')+' | <b>תאריך:</b> '+meta.date;
+    return buildReport(meta,findings,{},{list:list,title:"רשימת ליקויים",headLine:head,noSigs:true,showTour:true});
+  }
+  function listPdfName(){
+    var clean=function(x){return String(x||"").replace(/[\\/:*?"<>|\n\r]+/g," ").trim();};
+    return ["רשימת ליקויים",clean(proj),filterResp!=="הכל"?clean(filterResp):"",clean(today()).replace(/\./g,"-")].filter(Boolean).join(" - ").slice(0,120)+".pdf";
+  }
+  function ProjectBar(){
+    if(!projects.length)return null;
+    return e("div",{style:{display:"flex",alignItems:"center",gap:"8px",background:"#fff",border:"1px solid "+(proj?"#1565c0":"#bcd4f0"),borderRadius:"12px",padding:"7px 11px",marginBottom:"13px"}},
+      e("span",{style:{fontSize:"18px"}},"📁"),
+      e("select",{value:proj,onChange:function(ev){setCurProj(ev.target.value);setFilterResp("הכל");},"aria-label":"פרויקט",style:{...IS,flex:1,border:"none",background:"transparent",padding:"6px 4px",fontWeight:proj?"700":"400",color:proj?"#1565c0":"#4a7aaa"}},
+        [e("option",{key:"",value:""},"כל הפרויקטים")].concat(projects.map(function(p){return e("option",{key:p,value:p},p);}))),
+      proj&&e("button",{onClick:function(){setCurProj("");setFilterResp("הכל");},"aria-label":"הצג את כל הפרויקטים",style:{...BS,padding:"5px 10px",fontSize:"12px"}},"✕")
+    );
+  }
 
   // Nav
   var navItems=[{id:"dashboard",l:"בקרה",ic:"📊"},{id:"tour",l:"סיור",ic:"👷"},{id:"track",l:"מעקב",ic:"✅"},{id:"findings",l:"ממצאים",ic:"📋"},{id:"report",l:"דוחות",ic:"📄"}];
@@ -2073,7 +2027,7 @@ function App(){
 
   return e("div",{style:{fontFamily:"Heebo, Arial, sans-serif",direction:"rtl",minHeight:"100vh",background:"#e8f3fc",color:"#1e3a5f"}},
     showPicker&&e(TmplPicker,{templates:templates,onSelect:function(t){var set=pickerTarget.current||setNewF;set(function(f){return Object.assign({},f,{description:t.description,severity:t.severity,area:t.area});});if(set===setNewF)setShowForm(true);pickerTarget.current=null;},onManage:function(){setShowMgr(true);},onClose:function(){setShowPicker(false);}}),
-    showOd&&e(OdPanel,{od:odSt,fbHidden:fbHidden,fbShow:fbShow,onFb:toggleFb,onClose:function(){setShowOd(false);},onRestore:odRestore,onOpenFolder:odOpenFolder}),
+    showOd&&e(OdPanel,{od:odSt,onClose:function(){setShowOd(false);},onRestore:odRestore,onOpenFolder:odOpenFolder}),
     showTrackTmpl&&e(TrackTmplMgr,{list:trackTmpl,onSave:setTrackTmpl,onClose:function(){setShowTrackTmpl(false);}}),
     showMgr&&e(TmplMgr,{templates:templates,extraAreas:extraAreas,onUpdate:setTemplates,onClose:function(){setShowMgr(false);}}),
     delTourC&&e(Confirm,{msg:'למחוק סיור '+delTourC.name+' וכל ממצאיו?',onOk:function(){delTourFn(delTourC.id);setDelTourC(null);},onCancel:function(){setDelTourC(null);}}),
@@ -2111,25 +2065,39 @@ function App(){
           e("span",null,new Date().toLocaleDateString("he-IL",{weekday:"long",year:"numeric",month:"long",day:"numeric"})),
           e("span",{id:"app-version-label",style:{whiteSpace:"nowrap"}},"גרסה "+APP_VERSION)
         ),
-        // Sync bar (Firebase, old) – hidden once OneDrive backup works on this phone
-        !fbHidden&&e("div",{id:"fb-card",style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"11px 13px",marginBottom:"13px",display:"flex",alignItems:"center",gap:"10px"}},
-          e("div",{style:{flex:1}},
-            e("div",{style:{fontWeight:"700",fontSize:"13px"}},"☁️ סנכרון ענן"),
-            e("div",{style:{fontSize:"11px",color:"#7fafd6"}},syncSt==="syncing"?"🔄 מסנכרן...":syncSt==="synced"?"✓ סונכרן":syncSt==="error_too_large"?"⚠️ לא נשלח: גדול מדי לענן":syncSt.indexOf("error")===0?"⚠️ שגיאה: "+syncSt.replace("error_",""):"שמור בכפתור ⬆️ | קבל ⬇️ ממכשיר אחר • תמונות נשמרות רק במכשיר")
-          ),
-          e("button",{onClick:function(){
-            // Firebase connection test
-            try{
-              var db=getDB2();
-              if(!db){alert("Firebase: getDB2 returned null");return;}
-              alert("Firebase DB object created OK - trying write...");
-              db.collection("test").doc("ping").set({t:new Date().toISOString()})
-                .then(function(){alert("✅ Firebase write works!");})
-                .catch(function(err){alert("❌ Firebase error:\n"+err.code+"\n"+err.message);});
-            }catch(e){alert("Exception: "+e.message);}
-          },style:{...BS,padding:"8px 11px",fontSize:"11px"}},"🔧 בדוק"),
-          e("button",{onClick:pullFromCloud,disabled:syncSt==="syncing",style:{...BS,padding:"8px 11px",fontSize:"12px"}},"⬇️ קבל"),
-          e("button",{onClick:pushToCloud,disabled:syncSt==="syncing",style:{...BP,padding:"8px 11px",fontSize:"12px"}},"⬆️ שלח")
+        ProjectBar(),
+        // New tour: first thing on the screen
+        !showNewTour
+          ?e("button",{onClick:function(){setNt(function(n){return Object.assign({},n,{project:n.project||proj,inspector:n.inspector||inspector});});setShowNewTour(true);},style:{...BP,width:"100%",fontSize:"16px",padding:"14px",marginBottom:"13px"}},"▶ סיור חדש")
+          :e("div",{style:{background:"#fff",border:"1px solid #1565c0",borderRadius:"13px",padding:"15px",marginBottom:"13px",boxShadow:"0 2px 8px rgba(21,101,192,.08)"}},
+              e("div",{style:{fontWeight:"700",marginBottom:"11px",fontSize:"15px"}},"סיור חדש"),
+              e("input",{value:nt.project,list:"dl-projects",onChange:function(ev){setNt(function(n){return Object.assign({},n,{project:ev.target.value});});},placeholder:"שם הפרויקט",style:IS}),
+              e("datalist",{id:"dl-projects"},projects.map(function(p){return e("option",{key:p,value:p});})),
+              e("input",{value:nt.name,onChange:function(ev){setNt(function(n){return Object.assign({},n,{name:ev.target.value});});},placeholder:"שם / מספר הסיור (לא חובה – אחרת: סיור "+today()+")",style:{...IS,marginTop:"9px"}}),
+              e("input",{value:nt.inspector,onChange:function(ev){setNt(function(n){return Object.assign({},n,{inspector:ev.target.value});});},placeholder:"שם המפקח",style:{...IS,marginTop:"9px"}}),
+              e("input",{value:nt.contractor,list:"dl-contractors",onChange:function(ev){setNt(function(n){return Object.assign({},n,{contractor:ev.target.value});});},placeholder:"שם הקבלן",style:{...IS,marginTop:"9px"}}),
+              e("datalist",{id:"dl-contractors"},contractors.map(function(c){return e("option",{key:c,value:c});})),
+              e("div",{style:{display:"flex",gap:"8px",marginTop:"11px"}},
+                e("button",{onClick:startTour,style:{...BP,flex:2,fontSize:"15px",padding:"13px"}},"▶ התחל סיור"),
+                e("button",{onClick:function(){setShowNewTour(false);},style:{...BS,flex:1,padding:"13px"}},"ביטול")
+              )
+            ),
+        // Projects at a glance (when no project is chosen)
+        !proj&&projects.length>1&&e("div",{style:{marginBottom:"15px"}},
+          e("div",{style:{fontSize:"14px",fontWeight:"700",marginBottom:"9px"}},"📁 הפרויקטים שלי"),
+          projects.map(function(p){
+            var pt=tours.filter(function(t){return (t.project||"")===p;}),ids={};pt.forEach(function(t){ids[t.id]=1;});
+            var open=findings.filter(function(f){return ids[f.tourId]&&f.status!=="סגור";}).length;
+            var ph=houses.filter(function(h){return (h.project||"")===p;}),done=0,tot=0;ph.forEach(function(h){var x=houseProgress(h);done+=x.done;tot+=x.total;});
+            return e("button",{key:p,onClick:function(){setCurProj(p);window.scrollTo(0,0);},style:{display:"block",width:"100%",textAlign:"right",background:"#fff",border:"1px solid #bcd4f0",borderRadius:"12px",padding:"11px 13px",marginBottom:"8px",cursor:"pointer",fontFamily:"inherit",color:"#1e3a5f"}},
+              e("div",{style:{display:"flex",justifyContent:"space-between",gap:"8px"}},e("span",{style:{fontWeight:"800",fontSize:"15px"}},p),e("span",{style:{color:"#7fafd6",fontSize:"20px",lineHeight:"1"}},"‹")),
+              e("div",{style:{display:"flex",gap:"5px",flexWrap:"wrap",marginTop:"6px"}},
+                e(Chip,null,"👷 "+pt.length+" סיורים"),
+                open>0&&e(Chip,{style:{background:"#fff7ed",color:"#c2410c"}},"🔓 "+open+" פתוחים"),
+                ph.length>0&&e(Chip,{style:{background:"#dcfce7",color:"#059669"}},"✅ "+ph.length+" בתים · "+(tot?Math.round(100*done/tot):0)+"%")
+              )
+            );
+          })
         ),
         // OneDrive backup
         e("div",{id:"od-card",style:{background:"#fff",border:"1px solid "+(odSt.phase==="login_needed"||odSt.conflict?"#fdba74":"#bcd4f0"),borderRadius:"12px",padding:"11px 13px",marginBottom:"13px"}},
@@ -2160,7 +2128,7 @@ function App(){
           ),
           e("button",{onClick:installApp,style:{background:"#fff",color:"#1565c0",border:"none",borderRadius:"8px",padding:"9px 14px",fontWeight:"700",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"התקן")
         ),
-        e(OvAlert,{findings:findings}),
+        e(OvAlert,{findings:pFindings}),
         // Stats
         e("div",{style:{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"10px",marginBottom:"15px"}},
           [{l:'סה"כ',v:stats.total,ic:"📋",c:"#1565c0"},{l:"פתוחים",v:stats.open,ic:"🔓",c:"#f97316"},{l:"קריטיים",v:stats.crit,ic:"🚨",c:"#ef4444"},{l:"סיורים",v:stats.tours,ic:"👷",c:"#059669"}].map(function(s){
@@ -2189,17 +2157,8 @@ function App(){
         ),
         // Recent findings
         e("div",{style:{fontSize:"14px",fontWeight:"700",marginBottom:"9px"}},"ממצאים אחרונים"),
-        findings.slice(-3).reverse().map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
-        findings.length===0&&e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"28px 0",fontSize:"14px"}},"אין ממצאים עדיין.",e("br"),"התחל סיור חדש."),
-        // New tour form
-        e("div",{style:{background:"#fff",border:"1px solid #bcd4f0",borderRadius:"13px",padding:"15px",marginTop:"15px",boxShadow:"0 2px 8px rgba(21,101,192,.04)"}},
-          e("div",{style:{fontWeight:"700",marginBottom:"11px",fontSize:"15px"}},"פתח סיור חדש"),
-          e("input",{value:nt.project,onChange:function(ev){setNt(function(n){return Object.assign({},n,{project:ev.target.value});});},placeholder:"שם הפרויקט",style:IS}),
-          e("input",{value:nt.name,onChange:function(ev){setNt(function(n){return Object.assign({},n,{name:ev.target.value});});},placeholder:"שם / מספר הסיור",style:{...IS,marginTop:"9px"}}),
-          e("input",{value:nt.inspector,onChange:function(ev){setNt(function(n){return Object.assign({},n,{inspector:ev.target.value});});},placeholder:"שם המפקח",style:{...IS,marginTop:"9px"}}),
-          e("input",{value:nt.contractor,onChange:function(ev){setNt(function(n){return Object.assign({},n,{contractor:ev.target.value});});},placeholder:"שם הקבלן",style:{...IS,marginTop:"9px"}}),
-          e("button",{onClick:startTour,style:{...BP,width:"100%",marginTop:"11px",fontSize:"15px",padding:"13px"}},"▶ התחל סיור")
-        )
+        pFindings.slice(-3).reverse().map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
+        pFindings.length===0&&e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"28px 0",fontSize:"14px"}},"אין ממצאים עדיין.",e("br"),"התחל סיור חדש.")
       ),
 
       // TOUR
@@ -2233,12 +2192,21 @@ function App(){
                 e("button",{onClick:endTour,style:{...BS,marginTop:"8px",width:"100%",fontSize:"14px"}},"✓ סיים סיור")
               ),
               findings.filter(function(f){return f.tourId===activeTour.id;}).map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
+              // photo first: opens the camera, then the finding form with the photo in it
+              e("input",{ref:camRef,type:"file",accept:"image/*",capture:"environment",style:{display:"none"},onChange:function(ev){
+                var files=Array.from(ev.target.files||[]);ev.target.value="";if(!files.length)return;
+                readFilesCompressed(files).then(function(imgs){if(!imgs.length)return;setNewF(function(f){return Object.assign({},f,{photos:(f.photos||[]).concat(imgs)});});setShowForm(true);});
+              }}),
               !showForm
                 ?e("div",{style:{display:"flex",gap:"9px",marginTop:"9px"}},
                     e("button",{onClick:function(){setShowForm(true);},style:{...BP,flex:2,padding:"14px",fontSize:"15px"}},"+ הוסף ממצא"),
+                    e("button",{onClick:function(){camRef.current&&camRef.current.click();},style:{...BS,flex:1.4,padding:"14px",fontSize:"13px"}},"📸 ממצא מצילום"),
                     e("button",{onClick:function(){pickerTarget.current=setNewF;setShowPicker(true);},style:{...BS,flex:1,padding:"14px",fontSize:"13px"}},"⚡ תבנית")
                   )
-                :renderForm(activeTour.id,newF,setNewF,function(){addFinding(activeTour.id,newF,function(){setNewF(emptyF());setShowForm(false);});},function(){setShowForm(false);})
+                :e("div",null,
+                    e("button",{onClick:function(){camRef.current&&camRef.current.click();},style:{...BS,width:"100%",marginTop:"9px",padding:"10px",fontSize:"13px"}},"📸 צלם עוד תמונה לממצא"),
+                    renderForm(activeTour.id,newF,setNewF,function(){addFinding(activeTour.id,newF,function(){setNewF(carryF(newF));setShowForm(false);});},function(){setShowForm(false);})
+                  )
             )
       ),
 
@@ -2246,6 +2214,7 @@ function App(){
       view==="track"&&(function(){
         var h=openHouse&&houses.find(function(x){return x.id===openHouse;});
         if(h)return e(HouseView,{key:h.id,house:h,trackTmpl:trackTmpl,
+          defaultResp:inspector,
           onBack:function(){setOpenHouse(null);},
           onUpdHouse:function(p){updHouse(h.id,p);},
           onUpdItem:function(iid,p){updTrackItem(h.id,iid,p);},
@@ -2255,18 +2224,19 @@ function App(){
           onDelHouse:function(){delHouse(h.id);},
           onPrint:function(){printTrack(freshHouses([h]));},
           onShare:function(){shareTrack(freshHouses([h]));}});
-        return e(TrackList,{houses:houses,tmplCount:trackTmpl.length,
+        return e("div",null,ProjectBar(),e(TrackList,{key:"tl-"+proj,houses:pHouses,defaultProject:proj,tmplCount:trackTmpl.length,
           onOpen:function(id){setOpenHouse(id);window.scrollTo(0,0);},
           onAddHouses:addHouses,
           onEditTmpl:function(){setShowTrackTmpl(true);},
           onPrint:function(list){printTrack(freshHouses(list));},
-          onShare:function(list){shareTrack(freshHouses(list));}});
+          onShare:function(list){shareTrack(freshHouses(list));}}));
       })(),
 
       // FINDINGS
       view==="findings"&&e("div",null,
-        e("div",{style:{fontSize:"21px",fontWeight:"900",marginBottom:"13px"}},"כל הממצאים"),
-        e(OvAlert,{findings:findings}),
+        e("div",{style:{fontSize:"21px",fontWeight:"900",marginBottom:"13px"}},proj?"ממצאים – "+proj:"כל הממצאים"),
+        ProjectBar(),
+        e(OvAlert,{findings:pFindings}),
         e("div",{style:{marginBottom:"13px"}},
           e("div",{style:{fontSize:"12px",color:"#7fafd6",marginBottom:"5px"}},"סטטוס"),
           e("div",{style:{display:"flex",gap:"6px",flexWrap:"wrap",marginBottom:"9px"}},
@@ -2277,14 +2247,24 @@ function App(){
             ["הכל"].concat(SEV).map(function(s){return e("button",{key:s,onClick:function(){setFilterSev(s);},style:{background:filterSev===s?"#1565c0":"#fff",color:filterSev===s?"#fff":"#4a7aaa",border:"1px solid "+(filterSev===s?"#1565c0":"#bcd4f0"),borderRadius:"8px",padding:"6px 13px",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},s);})
           )
         ),
+        responsibles.length>0&&e("div",{style:{marginBottom:"11px"}},
+          e("div",{style:{fontSize:"12px",color:"#7fafd6",marginBottom:"5px"}},"אחראי / קבלן"),
+          e("select",{value:filterResp,onChange:function(ev){setFilterResp(ev.target.value);},style:IS},
+            [e("option",{key:"הכל",value:"הכל"},"הכל")].concat(responsibles.map(function(r){return e("option",{key:r,value:r},r);})))
+        ),
+        filtered.length>0&&e("div",{style:{display:"flex",gap:"8px",marginBottom:"12px"}},
+          e("button",{onClick:function(){sharePdf(function(p){return buildHtmlPdf(listReportHtml(filtered),listPdfName(),p);},function(){printHtml(listReportHtml(filtered));});},style:{...BP,flex:1,padding:"11px",fontSize:"13px"}},"📤 שתף את הרשימה ("+filtered.length+")"),
+          e("button",{onClick:function(){printHtml(listReportHtml(filtered));},style:{...BS,flex:1,padding:"11px",fontSize:"13px"}},"🖨️ הדפס")
+        ),
         filtered.length===0?e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"38px 0"}},"לא נמצאו ממצאים"):filtered.map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding,showTour:true});})
       ),
 
       // REPORTS
       view==="report"&&e("div",null,
-        e("div",{style:{fontSize:"21px",fontWeight:"900",marginBottom:"13px"}},"דוחות סיור"),
-        tours.length===0?e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"38px 0"}},"אין סיורים עדיין"):
-        tours.map(function(tour){
+        e("div",{style:{fontSize:"21px",fontWeight:"900",marginBottom:"13px"}},proj?"דוחות – "+proj:"דוחות סיור"),
+        ProjectBar(),
+        pTours.length===0?e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"38px 0"}},"אין סיורים עדיין"):
+        pTours.slice().reverse().map(function(tour){   // newest first
           var tf=findings.filter(function(f){return f.tourId===tour.id;});
           var isExp=selReport===tour.id;
           var hasSigs=["inspector","contractor","resident"].some(function(k){return !!sigs[tour.id+"_"+k];});
@@ -2314,7 +2294,7 @@ function App(){
               tf.length===0?e("div",{style:{color:"#7fafd6",fontSize:"14px",marginBottom:"11px"}},"אין ממצאים בסיור זה"):tf.map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding});}),
               !isAdding
                 ?e("button",{onClick:function(){setRepAddId(tour.id);setRepF(emptyF());},style:{...BS,width:"100%",marginBottom:"11px",fontSize:"14px"}},"+ הוסף ממצא לסיור")
-                :renderForm(tour.id,repF,setRepF,function(){addFinding(tour.id,repF,function(){setRepF(emptyF());setRepAddId(null);});},function(){setRepAddId(null);}),
+                :renderForm(tour.id,repF,setRepF,function(){addFinding(tour.id,repF,function(){setRepF(carryF(repF));setRepAddId(null);});},function(){setRepAddId(null);}),
               e("div",{style:{display:"flex",gap:"8px",marginTop:"8px"}},
                 e("button",{onClick:function(){printReport(tour,findings,sigs);},style:{...BP,flex:2,fontSize:"14px",padding:"13px"}},"🖨️ הדפס / PDF"),
                 e("button",{onClick:function(){shareReport(tour,findings,sigs);},style:{...BS,flex:1,fontSize:"14px",padding:"13px"}},"📤 שתף PDF"),
