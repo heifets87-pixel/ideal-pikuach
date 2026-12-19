@@ -1529,7 +1529,7 @@ function TrackList(props){
         e("div",{onClick:function(){props.onOpen(h.id);},style:{flex:1,minWidth:0,padding:"12px 13px",cursor:"pointer"}},
           e("div",{style:{display:"flex",justifyContent:"space-between",gap:"8px"}},
             e("div",{style:{fontWeight:"800",fontSize:"15px"}},houseTitle(h)),
-            e("span",{style:{color:"#7fafd6"}},"◀")
+            e("span",{style:{color:"#7fafd6",fontSize:"20px",lineHeight:"1"}},"‹")
           ),
           h.project&&e("div",{style:{fontSize:"12px",color:"#7fafd6",marginBottom:"6px"}},h.project),
           e(ProgressBar,{done:pr.done,total:pr.total})
