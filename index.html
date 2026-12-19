@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.19-2"/>
+<meta name="app-version" content="2026.12.19-3"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -466,9 +466,82 @@ function sharePdf(makeFile,onPrint){
 // Per house (בית / מגרש): a list of works, each marked done with the check date, who is
 // responsible, notes and photos. Reports can be printed or shared at any time, for one
 // house or for several houses together (each house on its own page).
-// Standard list of works, from the Kibbutz Erez lot 202 sheet (31 works, in the sheet's order;
-// "אישור קונס' על השלד" comes from the lot 200 sheet).
+// Standard list of works (37), in 5 stages, as approved on 19.12.2026.
+// [description, location, stage]
 const TRACK_TMPL = [
+  ["בדיקת סימון: מידות, דיאגונלים וקווי בניין",""],
+  ["בדיקת עומק וקוטר כלונסאות לפני יציקה",""],
+  ["אישור קונסטרוקטור ויועץ קרקע לתוצאות הבדיקות הסוניות",""],
+  ["בדיקת שרוולים ונקודות אינסטלציה וחשמל לפני יציקת רצפה",""],
+  ["בדיקת מילוי, הידוק והכנת תשתית מתחת לרצפה","רצפה"],
+  ["בדיקת זיון קורות יסוד ורצפה ואישור קונסטרוקטור לפני יציקה",""],
+  ["בדיקת מפלסים, ישרות ופינות לאחר יציקת רצפה","רצפה"],
+  ["איטום קורות יסוד","איטום"],
+  ["בדיקת אנכיות ויישור קירות","קירות"],
+  ["בדיקת מידות ומיקום פתחים לפי התכניות","קירות חוץ"],
+  ["בדיקת הכנות חשמל, שרוולים ופתחים בתקרת הגג לפני יציקה","גג"],
+  ["בדיקת זיון תקרת הגג ואישור קונסטרוקטור לפני יציקה","גג"],
+  ["בדיקת מעקה גג לאחר יציקה, לפי התכניות","גג"],
+  ["אישור קונסטרוקטור לסיום השלד","שלד"],
+  ["בדיקת שורת בלוק ראשונה: מיקום מחיצות ואישור הדייר","מחיצות פנים"],
+  ["סיום מחיצות פנים: אנכיות, סימון ואישור הדייר לנקודות חשמל ואינסטלציה","מחיצות פנים"],
+  ["התקנת משקופים עיוורים לחלונות ומשקופי דלתות לפני טיח","משקופים"],
+  ["ביקורת חציבות וצנרת חשמל (כולל ביטון), אינסטלציה ומיזוג לפני טיח","מחיצות פנים"],
+  ["בדיקת לחץ במערכת המים (ביקורת מעבדה)","אינסטלציה"],
+  ["בדיקת שיפועים בקווי ביוב ודלוחין","אינסטלציה"],
+  ["סיום טיח פנים: מישוריות, פינות ושכבות לפי המפרט","טיח פנים"],
+  ["סיום טיח חוץ: מישוריות ושכבות לפי המפרט","טיח חוץ"],
+  ["איטום חדרים רטובים ובדיקת הצפה","איטום"],
+  ["איטום אדני חלונות","איטום"],
+  ["איטום גג ובדיקת הצפה","איטום גג"],
+  ["קבלת פריסות ריצוף וחיפוי ואישור החומרים ע\"י הדייר","ריצוף"],
+  ["סיום ריצוף: מפלסים, שיפוע במקלחון, מישקים ורובה","ריצוף"],
+  ["בדיקת חיפוי קירות בחדרים רטובים","חיפוי"],
+  ["חלונות אלומיניום: אטימות, פתיחה, סגירה ותריסים חשמליים","אלומיניום"],
+  ["סיום צבע פנים","צבע"],
+  ["סיום שליכט חוץ: אחידות גוון ומרקם","שליכט"],
+  ["התקנת אביזרי חשמל ובדיקת שקעים ומתגים","חשמל"],
+  ["בדיקת לוח החשמל והמתקן ע\"י בודק חשמל מוסמך","חשמל"],
+  ["התקנת כלים סניטריים וברזים ובדיקת נזילות","אינסטלציה"],
+  ["התקנת דלתות פנים וחוץ: פתיחה, סגירה ונעילה","דלתות"],
+  ["פיתוח: שיפועי ניקוז מסביב לבית","פיתוח"],
+  ["מסירה לדייר ורשימת תיקונים","מסירה"]
+].map(function(x){return {description:x[0],location:x[1]};});
+// Second list -> current list. "into" = merged into another work, "split" = also adds that work.
+const TRACK_RENAME_V3 = {
+  "בדיקת מידות ודיאגונלים":"בדיקת סימון: מידות, דיאגונלים וקווי בניין",
+  "בדיקות עומק לכלונסאות":"בדיקת עומק וקוטר כלונסאות לפני יציקה",
+  "קבלת אישור קונס' ויועץ קרקע לבדיקות סוניות":"אישור קונסטרוקטור ויועץ קרקע לתוצאות הבדיקות הסוניות",
+  "בדיקת נקודות אינסטלציה לפני הרצפה":"בדיקת שרוולים ונקודות אינסטלציה וחשמל לפני יציקת רצפה",
+  "בדיקת ברזל קורות ורצפה ואישור קונסטרוקטור לפני יציקה":"בדיקת זיון קורות יסוד ורצפה ואישור קונסטרוקטור לפני יציקה",
+  "בדיקת גובה ופינות בגמר יציקת רצפה":"בדיקת מפלסים, ישרות ופינות לאחר יציקת רצפה",
+  "בדיקת ניצבות הקירות":"בדיקת אנכיות ויישור קירות",
+  "בדיקת מידות פתחים והתאמה לתוכניות":"בדיקת מידות ומיקום פתחים לפי התכניות",
+  "ביצוע הכנות חשמל, בדיקת פתחים בגג והתאמה לתוכניות":"בדיקת הכנות חשמל, שרוולים ופתחים בתקרת הגג לפני יציקה",
+  "בדיקת ברזל ואישור קונסטרוקטור ליציקה":"בדיקת זיון תקרת הגג ואישור קונסטרוקטור לפני יציקה",
+  "סיום יציקת מעקה":"בדיקת מעקה גג לאחר יציקה, לפי התכניות",
+  "אישור קונס' על השלד":"אישור קונסטרוקטור לסיום השלד",
+  "בדיקת שורת בלוק ראשון ואישור הדייר":"בדיקת שורת בלוק ראשונה: מיקום מחיצות ואישור הדייר",
+  "סיום מחיצות פנים, בדיקת ניצבות, סימון ואישור נק' חשמל ואינס' ע\"י הדייר":"סיום מחיצות פנים: אנכיות, סימון ואישור הדייר לנקודות חשמל ואינסטלציה",
+  "סיום חציבות חשמל, אינסט' ומיזוג ביקורת":"ביקורת חציבות וצנרת חשמל (כולל ביטון), אינסטלציה ומיזוג לפני טיח",
+  "בדיקת ביטון צנרת חשמל":{into:"ביקורת חציבות וצנרת חשמל (כולל ביטון), אינסטלציה ומיזוג לפני טיח"},
+  "בדיקת לחץ מים, בדיקת שיפועים דלוחין, ביקורת מעבדה, ביטון":{to:"בדיקת לחץ במערכת המים (ביקורת מעבדה)",split:"בדיקת שיפועים בקווי ביוב ודלוחין"},
+  "סיום טיח פנים, בדיקת מישוריות, גליות, ביצוע כל השכבות הנדרשות":"סיום טיח פנים: מישוריות, פינות ושכבות לפי המפרט",
+  "סיום טיח חוץ, בדיקת מישוריות, גליות, ביצוע כל השכבות הנדרשות":"סיום טיח חוץ: מישוריות ושכבות לפי המפרט",
+  "איטום מקלחת כולל בדיקת הצפה":"איטום חדרים רטובים ובדיקת הצפה",
+  "איטום מתחת לאדני חלונות":"איטום אדני חלונות",
+  "סיום איטום גג ובדיקת הצפה":"איטום גג ובדיקת הצפה",
+  "קבלת פריסות וחיפויים מאושרים ע\"י דייר":"קבלת פריסות ריצוף וחיפוי ואישור החומרים ע\"י הדייר",
+  "זיהוי ריצוף ע\"י הדייר":{into:"קבלת פריסות ריצוף וחיפוי ואישור החומרים ע\"י הדייר"},
+  "סיום ריצוף, גבהים, שיפוע מקלחון, בדיקת מישקים, רובה":"סיום ריצוף: מפלסים, שיפוע במקלחון, מישקים ורובה",
+  "אטימות, פתיחה, סגירה, חשמל":"חלונות אלומיניום: אטימות, פתיחה, סגירה ותריסים חשמליים",
+  "סיום שליכט":"סיום שליכט חוץ: אחידות גוון ומרקם",
+  "התקנת אביזרי חשמל, בדיקת שקעים, מתגים":"התקנת אביזרי חשמל ובדיקת שקעים ומתגים",
+  "התקנת דלתות חוץ ופנים":"התקנת דלתות פנים וחוץ: פתיחה, סגירה ונעילה"
+};
+// Second list (31 works, version 2026.12.19-2), from the Kibbutz Erez lot 202 sheet;
+// "אישור קונס' על השלד" comes from the lot 200 sheet. Kept to recognise and upgrade it.
+const TRACK_TMPL_V2 = [
   {description:"בדיקות עומק לכלונסאות",location:""},
   {description:"קבלת אישור קונס' ויועץ קרקע לבדיקות סוניות",location:""},
   {description:"בדיקת מידות ודיאגונלים",location:""},
@@ -1354,6 +1427,49 @@ function OvAlert(props){
   );
 }
 
+// Upgrade one house from the second list to the current one: rename works (location too, if it
+// was the list's own), fold merged works into their target (photos and notes kept), add the new
+// works in list order and sort the house by the list. Marks, dates and photos are kept, and works
+// the user deleted or added stay as they were.
+function upgradeItemsV3(items){
+  var v2loc={};TRACK_TMPL_V2.forEach(function(t){v2loc[trackKey(t.description)]=t.location||"";});
+  var v3loc={};TRACK_TMPL.forEach(function(t){v3loc[trackKey(t.description)]=t.location||"";});
+  var ren={};Object.keys(TRACK_RENAME_V3).forEach(function(k){ren[trackKey(k)]=TRACK_RENAME_V3[k];});
+  var out=[],merges=[],splits=[];
+  (items||[]).forEach(function(it){
+    var k=trackKey(it.description),r=ren[k];
+    if(r&&r.into){merges.push({it:it,into:r.into});return;}
+    var to=r?(typeof r==="string"?r:r.to):null;
+    if(to){
+      var loc=(it.location||"")===(v2loc[k]||"")?(v3loc[trackKey(to)]||""):it.location;
+      out.push(Object.assign({},it,{description:to,location:loc}));
+      if(typeof r=="object"&&r.split)splits.push({after:to,desc:r.split,from:it});
+    }else out.push(it);
+  });
+  merges.forEach(function(m){
+    var t=out.find(function(x){return trackKey(x.description)===trackKey(m.into);});
+    if(!t){out.push(Object.assign({},m.it,{description:m.into,location:v3loc[trackKey(m.into)]||m.it.location}));return;}
+    var note=[t.notes,m.it.notes].filter(Boolean);
+    if(m.it.done&&!t.done)note.push(m.it.description+": בוצע"+(m.it.checkDate?" "+fmtDay(m.it.checkDate):""));
+    var i=out.indexOf(t);
+    out[i]=Object.assign({},t,{notes:note.join(" | "),photos:(t.photos||[]).concat(m.it.photos||[]),responsible:t.responsible||m.it.responsible||""});
+  });
+  splits.forEach(function(sp){
+    if(out.some(function(x){return trackKey(x.description)===trackKey(sp.desc);}))return;
+    var i=out.findIndex(function(x){return x.description===sp.after;});
+    var n=Object.assign(newTrackItem({description:sp.desc,location:v3loc[trackKey(sp.desc)]||""}),{done:!!sp.from.done,checkDate:sp.from.checkDate||"",responsible:sp.from.responsible||""});
+    out.splice(i+1,0,n);
+  });
+  var known={};TRACK_TMPL_V2.forEach(function(t){var k=trackKey(t.description),r=ren[k];known[trackKey(r?(typeof r==="string"?r:(r.to||r.into)):t.description)]=true;});
+  Object.keys(ren).forEach(function(k){var r=ren[k];if(r&&typeof r==="object"&&r.split)known[trackKey(r.split)]=true;});
+  out=mergeTmplIntoItems(out,TRACK_TMPL,function(t){return !known[trackKey(t.description)];});
+  // sort by the list; works not in the list keep their place after the work before them
+  var rank={};TRACK_TMPL.forEach(function(t,i){rank[trackKey(t.description)]=i;});
+  var last=-1;
+  var keyed=out.map(function(it,i){var r=rank[trackKey(it.description)];if(r===undefined)r=last+0.5;else last=r;return {it:it,r:r,i:i};});
+  keyed.sort(function(a,b){return a.r-b.r||a.i-b.i;});
+  return keyed.map(function(x){return x.it;});
+}
 // ── Execution tracking (מעקב ביצוע) – screens ──────────────
 // Text field that saves when you leave it (not on every letter: the house holds its photos,
 // so saving on each key press would rewrite all of them).
@@ -1619,18 +1735,27 @@ function App(){
   var [templates,setTemplates]=useState(function(){return lsGet("ideal_templates",TMPLS);});
   var [extraAreas,setExtraAreas]=useState(function(){return lsGet("ideal_areas",[]);});
   var [extraUnits,setExtraUnits]=useState(function(){return lsGet("ideal_units",[]);});
-  // One-time upgrade to the full list of works (31): an unedited 12-work list is replaced, and
-  // houses get the works that were not in the first list (works deleted from a house stay deleted).
+  // One-time upgrades of the list of works, in order: 12 -> 31 works (v2), 31 -> 37 works (v3).
+  // An unedited standard list is replaced; a list the user edited is left as it is. Houses keep
+  // their marks, dates and photos, and works deleted from a house stay deleted.
   var trackUp=useRef(null);
   if(trackUp.current===null){
-    var up=false;try{up=localStorage.getItem("ideal_track_list_v")!=="2";}catch(e){}
-    var t0=lsGet("ideal_track_tmpl",null),h0=lsGet("ideal_houses",[]);
-    if(up){
+    var ver=1;try{ver=parseInt(localStorage.getItem("ideal_track_list_v")||"1",10)||1;}catch(e){}
+    var t0=lsGet("ideal_track_tmpl",null),h0=lsGet("ideal_houses",[]),changed=false;
+    if(ver<2){
       var v1={};TRACK_TMPL_V1.forEach(function(t){v1[trackKey(t.description)]=true;});
       var isNew=function(t){return !v1[trackKey(t.description)];};
-      if(t0&&sameTmpl(t0,TRACK_TMPL_V1)){t0=null;lsSet("ideal_track_tmpl",TRACK_TMPL);}
-      if(h0.length){h0=h0.map(function(h){return Object.assign({},h,{items:mergeTmplIntoItems(h.items,TRACK_TMPL,isNew)});});lsSet("ideal_houses",h0);}
-      try{localStorage.setItem("ideal_track_list_v","2");}catch(e){}
+      if(t0&&sameTmpl(t0,TRACK_TMPL_V1))t0=null;
+      h0=h0.map(function(h){return Object.assign({},h,{items:mergeTmplIntoItems(h.items,TRACK_TMPL_V2,isNew)});});changed=true;
+    }
+    if(ver<3){
+      if(t0&&sameTmpl(t0,TRACK_TMPL_V2))t0=null;
+      h0=h0.map(function(h){return Object.assign({},h,{items:upgradeItemsV3(h.items)});});changed=true;
+    }
+    if(changed){
+      if(t0===null)lsSet("ideal_track_tmpl",TRACK_TMPL);
+      if(h0.length)lsSet("ideal_houses",h0);
+      try{localStorage.setItem("ideal_track_list_v","3");}catch(e){}
     }
     trackUp.current={tmpl:t0||TRACK_TMPL,houses:h0};
   }
