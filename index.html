@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.19-4"/>
+<meta name="app-version" content="2026.12.19-5"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -1547,7 +1547,7 @@ function HouseView(props){
   var missing=(props.trackTmpl||[]).filter(function(t){return !have[String(t.description).trim()];});
   function field(label,key,ph){return e("div",{style:{marginBottom:"8px"}},e("span",{style:LS},label),e(LazyField,{value:h[key],placeholder:ph,onCommit:function(v){var p={};p[key]=v;props.onUpdHouse(p);}}));}
   return e("div",null,
-    delC&&e(Confirm,{msg:"למחוק את "+houseTitle(h)+" ואת כל המעקב שלו?",onOk:function(){setDelC(false);props.onDelHouse();},onCancel:function(){setDelC(false);}}),
+    delC&&e(Confirm,{msg:"למחוק את המעקב של "+houseTitle(h)+"? אי אפשר לבטל.",onOk:function(){setDelC(false);props.onDelHouse();},onCancel:function(){setDelC(false);}}),
     e("button",{onClick:props.onBack,style:{...BS,padding:"8px 13px",fontSize:"13px",marginBottom:"11px"}},"→ כל הבתים"),
     e("div",{style:{background:"#fff",border:"1px solid #7fafd6",borderRadius:"13px",padding:"15px",marginBottom:"13px",boxShadow:"0 2px 8px rgba(21,101,192,.07)"}},
       e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:"8px"}},
@@ -1556,7 +1556,10 @@ function HouseView(props){
           h.project&&e("div",{style:{color:"#4a7aaa",fontSize:"13px"}},h.project),
           e("div",{style:{color:"#7fafd6",fontSize:"12px",marginTop:"3px"}},[h.address,h.contractor?"קבלן: "+h.contractor:""].filter(Boolean).join(" • "))
         ),
-        e("button",{onClick:function(){setEdit(!edit);},style:{...BS,padding:"7px 11px",fontSize:"12px",whiteSpace:"nowrap"}},edit?"✓ סגור":"✏️ פרטים")
+        e("div",{style:{display:"flex",gap:"6px",flexShrink:0}},
+          e("button",{onClick:function(){setEdit(!edit);},style:{...BS,padding:"7px 11px",fontSize:"12px",whiteSpace:"nowrap"}},edit?"✓ סגור":"✏️ פרטים"),
+          e("button",{onClick:function(){setDelC(true);},"aria-label":"מחק את "+houseTitle(h),style:{...BD,padding:"7px 10px",fontSize:"12px"}},"🗑")
+        )
       ),
       edit&&e("div",{style:{marginTop:"11px"}},
         field("שם הבית / מגרש","name","מגרש 200"),
@@ -1649,6 +1652,7 @@ function TrackList(props){
   var [nh,setNh]=useState({project:props.defaultProject||"",names:"",address:"",contractor:""});
   var [proj,setProj]=useState("הכל");
   var [sel,setSel]=useState([]);
+  var [delIds,setDelIds]=useState(null);   // houses waiting for the delete confirmation
   var projects=houses.map(function(h){return h.project||"";}).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
   var shown=houses.filter(function(h){return proj==="הכל"||(h.project||"")===proj;});
   var chosen=houses.filter(function(h){return sel.indexOf(h.id)!==-1;});
@@ -1663,7 +1667,10 @@ function TrackList(props){
     setShowNew(false);
     if(nh.project.trim())setProj(nh.project.trim());
   }
+  var delList=delIds?houses.filter(function(h){return delIds.indexOf(h.id)!==-1;}):[];
   return e("div",{style:{paddingBottom:chosen.length?"70px":0}},
+    delList.length>0&&e(Confirm,{msg:delList.length===1?"למחוק את המעקב של "+houseTitle(delList[0])+"? אי אפשר לבטל.":"למחוק את המעקב של "+delList.length+" בתים? אי אפשר לבטל.",
+      onOk:function(){var ids=delIds;setDelIds(null);setSel(sel.filter(function(x){return ids.indexOf(x)===-1;}));props.onDelHouses(ids);},onCancel:function(){setDelIds(null);}}),
     e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"4px"}},
       e("div",{style:{fontSize:"21px",fontWeight:"900"}},"מעקב ביצוע"),
       e("button",{onClick:props.onEditTmpl,style:{...BS,padding:"7px 11px",fontSize:"12px"}},"⚙️ רשימת עבודות")
@@ -1705,7 +1712,8 @@ function TrackList(props){
           h.project&&e("div",{style:{fontSize:"12px",color:"#7fafd6",marginBottom:"2px"}},h.project),
           currentStageName(h)&&e("div",{style:{fontSize:"12px",color:"#1565c0",marginBottom:"6px"}},"שלב: "+currentStageName(h)),
           e(ProgressBar,{done:pr.done,total:pr.total})
-        )
+        ),
+        e("button",{onClick:function(){setDelIds([h.id]);},"aria-label":"מחק את "+houseTitle(h),style:{width:"44px",flexShrink:0,background:"#fffafa",border:"none",borderRight:"1px solid #f3dede",color:"#dc2626",fontSize:"17px",cursor:"pointer",padding:0}},"🗑")
       );
     }),
     houses.length===0&&!showNew&&e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"30px 0"}},"אין בתים עדיין"),
@@ -1714,6 +1722,7 @@ function TrackList(props){
         e("div",{style:{flex:1,fontWeight:"700",fontSize:"13px",paddingRight:"4px"}},chosen.length+" נבחרו"),
         e("button",{onClick:function(){props.onPrint(chosen);},style:{background:"#fff",color:"#1565c0",border:"none",borderRadius:"9px",padding:"9px 12px",fontWeight:"700",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"🖨️ הדפס"),
         e("button",{onClick:function(){props.onShare(chosen);},style:{background:"#fff",color:"#1565c0",border:"none",borderRadius:"9px",padding:"9px 12px",fontWeight:"700",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"📤 שתף PDF"),
+        e("button",{onClick:function(){setDelIds(chosen.map(function(h){return h.id;}));},"aria-label":"מחק את הבתים שנבחרו",style:{background:"#fef2f2",color:"#dc2626",border:"none",borderRadius:"9px",padding:"9px 11px",fontWeight:"700",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"🗑"),
         e("button",{onClick:function(){setSel([]);},"aria-label":"נקה בחירה",style:{background:"transparent",color:"#fff",border:"1px solid rgba(255,255,255,.5)",borderRadius:"9px",padding:"8px 10px",fontSize:"13px",cursor:"pointer",fontFamily:"inherit"}},"✕")
       )
     )
@@ -2228,6 +2237,7 @@ function App(){
           onOpen:function(id){setOpenHouse(id);window.scrollTo(0,0);},
           onAddHouses:addHouses,
           onEditTmpl:function(){setShowTrackTmpl(true);},
+          onDelHouses:function(ids){setHouses(housesRef.current.filter(function(h){return ids.indexOf(h.id)===-1;}));},
           onPrint:function(list){printTrack(freshHouses(list));},
           onShare:function(list){shareTrack(freshHouses(list));}}));
       })(),
