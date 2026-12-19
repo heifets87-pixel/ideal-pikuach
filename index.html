@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.19-1"/>
+<meta name="app-version" content="2026.12.19-2"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -466,7 +466,44 @@ function sharePdf(makeFile,onPrint){
 // Per house (בית / מגרש): a list of works, each marked done with the check date, who is
 // responsible, notes and photos. Reports can be printed or shared at any time, for one
 // house or for several houses together (each house on its own page).
+// Standard list of works, from the Kibbutz Erez lot 202 sheet (31 works, in the sheet's order;
+// "אישור קונס' על השלד" comes from the lot 200 sheet).
 const TRACK_TMPL = [
+  {description:"בדיקות עומק לכלונסאות",location:""},
+  {description:"קבלת אישור קונס' ויועץ קרקע לבדיקות סוניות",location:""},
+  {description:"בדיקת מידות ודיאגונלים",location:""},
+  {description:"בדיקת נקודות אינסטלציה לפני הרצפה",location:""},
+  {description:"בדיקת ברזל קורות ורצפה ואישור קונסטרוקטור לפני יציקה",location:""},
+  {description:"בדיקת גובה ופינות בגמר יציקת רצפה",location:"רצפה"},
+  {description:"בדיקת ניצבות הקירות",location:"קירות"},
+  {description:"בדיקת מידות פתחים והתאמה לתוכניות",location:"קירות חוץ"},
+  {description:"ביצוע הכנות חשמל, בדיקת פתחים בגג והתאמה לתוכניות",location:"גג"},
+  {description:"בדיקת ברזל ואישור קונסטרוקטור ליציקה",location:"גג"},
+  {description:"אישור קונס' על השלד",location:"שלד"},
+  {description:"קבלת פריסות וחיפויים מאושרים ע\"י דייר",location:""},
+  {description:"סיום יציקת מעקה",location:"גג"},
+  {description:"בדיקת שורת בלוק ראשון ואישור הדייר",location:"מחיצות פנים"},
+  {description:"סיום מחיצות פנים, בדיקת ניצבות, סימון ואישור נק' חשמל ואינס' ע\"י הדייר",location:"מחיצות פנים"},
+  {description:"סיום חציבות חשמל, אינסט' ומיזוג ביקורת",location:"מחיצות פנים"},
+  {description:"סיום טיח פנים, בדיקת מישוריות, גליות, ביצוע כל השכבות הנדרשות",location:"טיח פנים"},
+  {description:"סיום טיח חוץ, בדיקת מישוריות, גליות, ביצוע כל השכבות הנדרשות",location:"טיח חוץ"},
+  {description:"איטום קורות יסוד",location:"איטום"},
+  {description:"איטום מקלחת כולל בדיקת הצפה",location:"איטום"},
+  {description:"איטום מתחת לאדני חלונות",location:"איטום"},
+  {description:"סיום איטום גג ובדיקת הצפה",location:"איטום גג"},
+  {description:"בדיקת לחץ מים, בדיקת שיפועים דלוחין, ביקורת מעבדה, ביטון",location:"אינסטלציה"},
+  {description:"בדיקת ביטון צנרת חשמל",location:"חשמל"},
+  {description:"זיהוי ריצוף ע\"י הדייר",location:"ריצוף"},
+  {description:"סיום ריצוף, גבהים, שיפוע מקלחון, בדיקת מישקים, רובה",location:"ריצוף"},
+  {description:"אטימות, פתיחה, סגירה, חשמל",location:"אלומיניום"},
+  {description:"סיום צבע פנים",location:"צבע"},
+  {description:"התקנת אביזרי חשמל, בדיקת שקעים, מתגים",location:"חשמל"},
+  {description:"סיום שליכט",location:"שליכט"},
+  {description:"התקנת דלתות חוץ ופנים",location:"דלתות"}
+];
+// The first standard list (12 works, version 2026.12.19-1). Used once to bring existing
+// houses and an unedited list up to the full list.
+const TRACK_TMPL_V1 = [
   {description:"בדיקות עומק לכלונסאות",location:""},
   {description:"קבלת אישור קונס' ויועץ קרקע לבדיקות סוניות",location:""},
   {description:"בדיקת מידות ודיאגונלים",location:""},
@@ -480,6 +517,23 @@ const TRACK_TMPL = [
   {description:"אישור קונס' על השלד",location:"שלד"},
   {description:"קבלת פריסות וחיפויים מאושרים ע\"י דייר",location:""}
 ];
+function trackKey(d){return String(d||"").replace(/\s+/g," ").trim();}
+function sameTmpl(a,b){return Array.isArray(a)&&a.length===b.length&&a.every(function(t,i){return trackKey(t.description)===trackKey(b[i].description)&&(t.location||"")===(b[i].location||"");});}
+// Insert the template works a house doesn't have, each right after the nearest earlier
+// template work that the house has (so the order follows the list). Never removes anything.
+function mergeTmplIntoItems(items,tmpl,only){
+  var out=(items||[]).slice(),have={};
+  out.forEach(function(it){have[trackKey(it.description)]=true;});
+  var lastPos=-1;
+  tmpl.forEach(function(t){
+    var k=trackKey(t.description);
+    var idx=out.findIndex(function(it){return trackKey(it.description)===k;});
+    if(idx!==-1){lastPos=idx;return;}
+    if(only&&!only(t))return;
+    var it=newTrackItem(t);out.splice(lastPos+1,0,it);lastPos=lastPos+1;have[k]=true;
+  });
+  return out;
+}
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");}
 function fmtDay(iso){var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||"");return m?m[3]+"/"+m[2]+"/"+m[1]:(iso||"");}
 function newTrackItem(t){return {id:gid(),description:(t&&t.description)||"",location:(t&&t.location)||"",done:false,checkDate:"",responsible:"",notes:"",photos:[]};}
@@ -1431,7 +1485,7 @@ function HouseView(props){
             e("button",{onClick:function(){setAdding(false);},style:{...BS,flex:1,padding:"11px"}},"ביטול")
           )
         ),
-    missing.length>0&&e("button",{onClick:function(){props.onAddItems(missing.map(newTrackItem));},style:{...BS,width:"100%",marginTop:"8px",fontSize:"13px"}},"+ הוסף "+missing.length+" עבודות חסרות מהרשימה הקבועה"),
+    missing.length>0&&e("button",{onClick:function(){props.onMergeTmpl();},style:{...BS,width:"100%",marginTop:"8px",fontSize:"13px"}},"+ הוסף "+missing.length+" עבודות חסרות מהרשימה הקבועה"),
     e("button",{onClick:function(){setDelC(true);},style:{...BD,width:"100%",marginTop:"18px",fontSize:"13px"}},"🗑 מחק את הבית")
   );
 }
@@ -1465,7 +1519,7 @@ function TrackTmplMgr(props){
       e("button",{onClick:function(){setList(list.concat([{description:"",location:""}]));},style:{...BS,width:"100%",marginBottom:"10px"}},"+ הוסף שורה"),
       e("div",{style:{display:"flex",gap:"8px"}},
         e("button",{onClick:function(){props.onSave(list.filter(function(t){return t.description.trim();}).map(function(t){return {description:t.description.trim(),location:t.location.trim()};}));props.onClose();},style:{...BP,flex:2,padding:"11px"}},"שמור"),
-        e("button",{onClick:function(){if(window.confirm("להחזיר את רשימת ברירת המחדל (12 עבודות)?"))setList(TRACK_TMPL.map(function(t){return Object.assign({},t);}));},style:{...BS,flex:1,padding:"11px",fontSize:"12px"}},"ברירת מחדל")
+        e("button",{onClick:function(){if(window.confirm("להחזיר את רשימת ברירת המחדל ("+TRACK_TMPL.length+" עבודות)?"))setList(TRACK_TMPL.map(function(t){return Object.assign({},t);}));},style:{...BS,flex:1,padding:"11px",fontSize:"12px"}},"ברירת מחדל")
       )
     )
   );
@@ -1565,8 +1619,23 @@ function App(){
   var [templates,setTemplates]=useState(function(){return lsGet("ideal_templates",TMPLS);});
   var [extraAreas,setExtraAreas]=useState(function(){return lsGet("ideal_areas",[]);});
   var [extraUnits,setExtraUnits]=useState(function(){return lsGet("ideal_units",[]);});
-  var [houses,setHousesRaw]=useState(function(){return lsGet("ideal_houses",[]);});
-  var [trackTmpl,setTrackTmplRaw]=useState(function(){return lsGet("ideal_track_tmpl",TRACK_TMPL);});
+  // One-time upgrade to the full list of works (31): an unedited 12-work list is replaced, and
+  // houses get the works that were not in the first list (works deleted from a house stay deleted).
+  var trackUp=useRef(null);
+  if(trackUp.current===null){
+    var up=false;try{up=localStorage.getItem("ideal_track_list_v")!=="2";}catch(e){}
+    var t0=lsGet("ideal_track_tmpl",null),h0=lsGet("ideal_houses",[]);
+    if(up){
+      var v1={};TRACK_TMPL_V1.forEach(function(t){v1[trackKey(t.description)]=true;});
+      var isNew=function(t){return !v1[trackKey(t.description)];};
+      if(t0&&sameTmpl(t0,TRACK_TMPL_V1)){t0=null;lsSet("ideal_track_tmpl",TRACK_TMPL);}
+      if(h0.length){h0=h0.map(function(h){return Object.assign({},h,{items:mergeTmplIntoItems(h.items,TRACK_TMPL,isNew)});});lsSet("ideal_houses",h0);}
+      try{localStorage.setItem("ideal_track_list_v","2");}catch(e){}
+    }
+    trackUp.current={tmpl:t0||TRACK_TMPL,houses:h0};
+  }
+  var [houses,setHousesRaw]=useState(function(){return trackUp.current.houses;});
+  var [trackTmpl,setTrackTmplRaw]=useState(function(){return trackUp.current.tmpl;});
   var [openHouse,setOpenHouse]=useState(null);
   var [showTrackTmpl,setShowTrackTmpl]=useState(false);
   var [activeTour,setActiveTour]=useState(null);
@@ -2056,6 +2125,7 @@ function App(){
           onUpdHouse:function(p){updHouse(h.id,p);},
           onUpdItem:function(iid,p){updTrackItem(h.id,iid,p);},
           onAddItems:function(items){addTrackItems(h.id,items);},
+          onMergeTmpl:function(){setHouses(housesRef.current.map(function(x){return x.id!==h.id?x:Object.assign({},x,{items:mergeTmplIntoItems(x.items,trackTmplRef.current)});}));},
           onDelItem:function(iid){delTrackItem(h.id,iid);},
           onDelHouse:function(){delHouse(h.id);},
           onPrint:function(){printTrack(freshHouses([h]));},
