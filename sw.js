@@ -4,7 +4,7 @@
 //  - libraries (React), fonts and icons: cache first
 //  - Microsoft sign-in / OneDrive and other API traffic: never cached, always network
 //  - redirect.html (OneDrive sign-in return page): never cached, its URL carries the sign-in code
-const CACHE = "ideal-v9";
+const CACHE = "ideal-v10";
 // Only caches with this prefix belong to this app. Other apps on the same site
 // (heifets87-pixel.github.io, e.g. בנאיPro at /ideal-projects/) share the cache storage.
 const CACHE_PREFIX = "ideal-v";
