@@ -4,7 +4,10 @@
 //  - libraries (React), fonts and icons: cache first
 //  - Microsoft sign-in / OneDrive and other API traffic: never cached, always network
 //  - redirect.html (OneDrive sign-in return page): never cached, its URL carries the sign-in code
-const CACHE = "ideal-v8";
+const CACHE = "ideal-v9";
+// Only caches with this prefix belong to this app. Other apps on the same site
+// (heifets87-pixel.github.io, e.g. בנאיPro at /ideal-projects/) share the cache storage.
+const CACHE_PREFIX = "ideal-v";
 const SHELL = ["./", "./index.html", "./manifest.json",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/maskable-192.png",
   "./icons/maskable-512.png", "./icons/apple-touch-icon.png",
@@ -24,7 +27,8 @@ self.addEventListener("install", e => {
 
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    // delete only this app's old versions; never the caches of other apps on the same site
+    .then(keys => Promise.all(keys.filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
