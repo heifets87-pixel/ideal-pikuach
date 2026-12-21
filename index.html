@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="IDEAL פיקוח"/>
 <meta name="theme-color" content="#1565c0"/>
 <!-- App version: change on every release; installed apps compare it with the server to show "יש גרסה חדשה" -->
-<meta name="app-version" content="2026.12.21-1"/>
+<meta name="app-version" content="2026.12.21-2"/>
 <title>IDEAL פיקוח</title>
 <link rel="manifest" href="manifest.json"/>
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png"/>
@@ -405,15 +405,22 @@ function downloadFile(file){
   setTimeout(function(){URL.revokeObjectURL(u);},60000);
 }
 function shareReport(tour,findings,sigs){
-  sharePdf(function(p){return buildReportPdf(tour,findings,sigs,p);},function(){printReport(tour,findings,sigs);});
+  sharePdf(function(p){return buildReportPdf(tour,findings,sigs,p);},function(){printReport(tour,findings,sigs);},tour&&tour.project);
 }
 // makeFile(onProgress) -> Promise<File>; onPrint() is the fallback when the PDF can't be built.
-function sharePdf(makeFile,onPrint){
+// project: the report's project name. When OneDrive is connected, a copy of every report is also
+// saved to OneDrive (IDEAL פיקוח/דוחות/<project>/), where בנאיPro shows it in the project's documents.
+function sharePdf(makeFile,onPrint,project){
   var ov=pdfOverlay();
   makeFile(function(i,n){ov.status("⏳","מכין PDF...","עמוד "+i+" מתוך "+n);}).then(function(file){
     var kb=Math.max(1,Math.round(file.size/1024));
     var canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));
-    ov.status("📄","הדוח מוכן",file.name+" • "+(kb>1024?(kb/1024).toFixed(1)+" MB":kb+" KB"));
+    var info=file.name+" • "+(kb>1024?(kb/1024).toFixed(1)+" MB":kb+" KB");
+    ov.status("📄","הדוח מוכן",info);
+    if(OD.st.phase==="ok"||OD.st.phase==="syncing"){
+      OD.saveReport(file,project).then(function(){ov.status("📄","הדוח מוכן",info+" • ☁️ נשמר גם ב-OneDrive");})
+        .catch(function(err){console.warn("[IDEAL] report to OneDrive:",err&&(err.odCode||err.message));ov.status("📄","הדוח מוכן",info+" • לא נשמר ב-OneDrive");});
+    }
     var btns=[];
     // Sharing needs a fresh tap: building the PDF takes longer than the browser's tap window.
     if(canShare)btns.push({l:"📤 שלח (וואטסאפ, מייל...)",primary:true,f:function(){
@@ -624,7 +631,8 @@ function trackPdfName(houses){
 function printTrack(houses){if(houses.length)printHtml(buildTrackReport(houses));}
 function shareTrack(houses){
   if(!houses.length)return;
-  sharePdf(function(p){return buildHtmlPdf(buildTrackReport(houses),trackPdfName(houses),p);},function(){printTrack(houses);});
+  var projs=houses.map(function(h){return h.project||"";}).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
+  sharePdf(function(p){return buildHtmlPdf(buildTrackReport(houses),trackPdfName(houses),p);},function(){printTrack(houses);},projs.length===1?projs[0]:"");
 }
 
 // ── Confirm Dialog ─────────────────────────────────────────
@@ -646,6 +654,8 @@ function odName(s,max){
   s=s.replace(/[. ]+$/,"");
   return s||"ללא שם";
 }
+// Project names from בנאיPro (read from OneDrive by OD.fetchBpProjects), offered in the project lists.
+function bpProjectNames(){try{var v=JSON.parse(localStorage.getItem("ideal_bp_projects")||"[]");return Array.isArray(v)?v.filter(function(x){return typeof x==="string"&&x;}):[];}catch(e){return [];}}
 function odPhotoData(dataUrl){var i=String(dataUrl).indexOf(",");return i===-1?"":String(dataUrl).slice(i+1);}
 function odHash(str){
   return crypto.subtle.digest("SHA-256",new TextEncoder().encode(str)).then(function(h){
@@ -769,6 +779,22 @@ var OD={
       return fetch(u).catch(function(){throw odErr("offline");}).then(function(r){if(!r.ok)throw odErr("http_"+r.status);return r;});
     });
   },
+  // A copy of a report PDF: IDEAL פיקוח/דוחות/<project>/<file name>. Only IDEAL פיקוח writes there.
+  saveReport(file,project){
+    var self=this;
+    var path=OD_ROOT+"/דוחות/"+odName(project||"ללא פרויקט",80)+"/"+odName(file.name.replace(/\.pdf$/i,""),120)+".pdf";
+    return this.token().then(function(tok){return self.put(tok,path,file,"application/pdf");});
+  },
+  // The project list that בנאיPro keeps in OneDrive (Apps/IDEAL-Projects/projects-list.json).
+  // Read only: IDEAL פיקוח never writes that file. Kept on the phone for offline use.
+  fetchBpProjects(tok){
+    return this.download(tok,"Apps/IDEAL-Projects/projects-list.json").then(function(r){return r.json();}).then(function(j){
+      var names=((j&&j.projects)||[]).map(function(p){return String(p&&p.name||"").trim();}).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
+      try{localStorage.setItem("ideal_bp_projects",JSON.stringify(names));}catch(e){}
+      window.dispatchEvent(new Event("ideal-bp-projects"));
+      return names;
+    }).catch(function(err){if(err&&err.status!==404)console.warn("[IDEAL] בנאיPro project list:",err&&(err.odCode||err.message));return null;});
+  },
   fetchBackup(tok){
     return this.download(tok,OD_ROOT+"/גיבוי/ideal-backup-latest.json").then(function(r){return r.json();})
       .catch(function(err){if(err.status===404)return null;throw err;});
@@ -814,6 +840,7 @@ var OD={
     var jobs=[],paths={};   // paths: findingId -> [OneDrive path per photo]
     return this.token().then(function(t){
       tok=t;self.set({phase:"syncing",msg:"בודק מה חדש..."});
+      self.fetchBpProjects(tok);   // בנאיPro's project list, best effort (does not hold up the backup)
       // which photos are not in OneDrive yet (by content fingerprint)
       var p=Promise.resolve(),pos={};
       d.findings.forEach(function(f){
@@ -1653,7 +1680,7 @@ function TrackList(props){
   var [proj,setProj]=useState("הכל");
   var [sel,setSel]=useState([]);
   var [delIds,setDelIds]=useState(null);   // houses waiting for the delete confirmation
-  var projects=houses.map(function(h){return h.project||"";}).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
+  var projects=houses.map(function(h){return h.project||"";}).concat(bpProjectNames()).filter(function(x,i,a){return x&&a.indexOf(x)===i;});
   var shown=houses.filter(function(h){return proj==="הכל"||(h.project||"")===proj;});
   var chosen=houses.filter(function(h){return sel.indexOf(h.id)!==-1;});
   var allShownSel=shown.length>0&&shown.every(function(h){return sel.indexOf(h.id)!==-1;});
@@ -1855,12 +1882,14 @@ function App(){
   },ms);}
   useEffect(function(){
     OD.listeners.push(setOd);
+    function onBpProjects(){setOd(Object.assign({},OD.st));}   // re-render with בנאיPro's project names
+    window.addEventListener("ideal-bp-projects",onBpProjects);
     OD.init().then(function(ok){if(ok)odKick(3000);});
     function onVis(){if(document.visibilityState==="visible")odKick(2000);}
     function onOnline(){odKick(2000);}
     var iv=setInterval(function(){odKick(0);},10*60*1000);
     document.addEventListener("visibilitychange",onVis);window.addEventListener("online",onOnline);
-    return function(){OD.listeners=OD.listeners.filter(function(l){return l!==setOd;});clearInterval(iv);document.removeEventListener("visibilitychange",onVis);window.removeEventListener("online",onOnline);};
+    return function(){OD.listeners=OD.listeners.filter(function(l){return l!==setOd;});clearInterval(iv);document.removeEventListener("visibilitychange",onVis);window.removeEventListener("online",onOnline);window.removeEventListener("ideal-bp-projects",onBpProjects);};
   },[]);
   // after every change: back up about 15 seconds later (changes in a row are batched)
   useEffect(function(){odKick(15000);},[tours,findings,sigs,templates,extraAreas,extraUnits,houses,trackTmpl]);
@@ -1976,7 +2005,7 @@ function App(){
   function freshHouses(list){var ids=list.map(function(h){return h.id;});return housesRef.current.filter(function(h){return ids.indexOf(h.id)!==-1;});}
 
   // ── Projects: one project is chosen once and everything below follows it
-  var projects=tours.map(function(t){return t.project||"";}).concat(houses.map(function(h){return h.project||"";}))
+  var projects=tours.map(function(t){return t.project||"";}).concat(houses.map(function(h){return h.project||"";})).concat(bpProjectNames())
     .filter(function(x,i,a){return x&&a.indexOf(x)===i;}).sort(function(a,b){return a.localeCompare(b,"he");});
   var proj=projects.indexOf(curProj)!==-1?curProj:"";
   var tourProj={};tours.forEach(function(t){tourProj[t.id]=t.project||"";});
@@ -2263,7 +2292,7 @@ function App(){
             [e("option",{key:"הכל",value:"הכל"},"הכל")].concat(responsibles.map(function(r){return e("option",{key:r,value:r},r);})))
         ),
         filtered.length>0&&e("div",{style:{display:"flex",gap:"8px",marginBottom:"12px"}},
-          e("button",{onClick:function(){sharePdf(function(p){return buildHtmlPdf(listReportHtml(filtered),listPdfName(),p);},function(){printHtml(listReportHtml(filtered));});},style:{...BP,flex:1,padding:"11px",fontSize:"13px"}},"📤 שתף את הרשימה ("+filtered.length+")"),
+          e("button",{onClick:function(){sharePdf(function(p){return buildHtmlPdf(listReportHtml(filtered),listPdfName(),p);},function(){printHtml(listReportHtml(filtered));},proj);},style:{...BP,flex:1,padding:"11px",fontSize:"13px"}},"📤 שתף את הרשימה ("+filtered.length+")"),
           e("button",{onClick:function(){printHtml(listReportHtml(filtered));},style:{...BS,flex:1,padding:"11px",fontSize:"13px"}},"🖨️ הדפס")
         ),
         filtered.length===0?e("div",{style:{textAlign:"center",color:"#7fafd6",padding:"38px 0"}},"לא נמצאו ממצאים"):filtered.map(function(f){return e(FindingCard,{key:f.id,f:f,extraAreas:extraAreas,extraUnits:extraUnits,onStatus:function(id,s){editFinding(id,{status:s});},onDelete:delFinding,onEdit:editFinding,showTour:true});})
